@@ -192,3 +192,41 @@ fn probed_image_with_corrupt_body_transitions_to_failed_on_draw() {
     let (_, loaded) = pool.begin_layout(t0, false);
     assert_eq!(loaded, vec![p]);
 }
+
+#[test]
+fn image_download_does_not_send_curl_user_agent() {
+    use std::io::{Read, Write};
+
+    // 与知乎图床相同：User-Agent 以 `curl/` 开头时拒绝，否则返回图片。
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/a.png", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0; 1024];
+        while !request.ends_with(b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..n]);
+        }
+        let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+        let response: &[u8] = if request.contains("\r\nuser-agent: curl/") {
+            b"HTTP/1.1 567 Blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        } else {
+            b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 3\r\nConnection: close\r\n\r\nPNG"
+        };
+        stream.write_all(response).unwrap();
+    });
+
+    let dir = std::env::temp_dir().join(format!("plinth-image-ua-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.png");
+    let result = download(&url, &path);
+    server.join().unwrap();
+    assert_eq!(result, Ok(()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"PNG");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -29,6 +29,8 @@ pub(crate) mod block_ops;
 mod book;
 mod decorations;
 mod images;
+#[cfg(test)]
+use images::download;
 pub(crate) use images::image_path;
 #[cfg(test)]
 use images::load_downloaded;

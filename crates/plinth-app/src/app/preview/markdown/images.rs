@@ -809,6 +809,10 @@ const REMOTE_TIMEOUT: &str = "20";
 /// 单张图片的最大下载大小（字节，20 MB），传给 `curl` 的 `--max-filesize`。
 const REMOTE_MAX: &str = "20000000";
 
+/// 下载网络图片时的 User-Agent：部分图床（如知乎 `zhimg.com`）拒绝 `curl/` 开头的默认值，
+/// 返回非 2xx 的 HTML 页面，图片就显示不出来。
+const REMOTE_USER_AGENT: &str = "Mozilla/5.0 (compatible; Plinth)";
+
 /// `url` 是否为需要联网的地址。
 fn is_remote(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
@@ -962,7 +966,7 @@ const CACHE_MAX: u64 = 200 * 1024 * 1024;
 /// 文件，下载完成后再改名，中途失败不会留下不完整的文件。每次启动后首次下载前清理一次缓存
 /// （[`clean_cache`]）。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-fn download(url: &str, path: &Path) -> Result<(), String> {
+pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (url, path);
@@ -997,6 +1001,7 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
         }
         command
             .args(["--proto", "=http,https", "--proto-redir", "=http,https"])
+            .args(["--user-agent", REMOTE_USER_AGENT])
             .args([
                 "-fsSL",
                 "--globoff",
