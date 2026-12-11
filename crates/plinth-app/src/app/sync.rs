@@ -12,6 +12,10 @@ mod s3;
 mod webdav;
 
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_config::sync::{
@@ -21,7 +25,7 @@ use plinth_i18n::t;
 
 use crate::app::App;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::NoticeKind;
+use crate::app::{NoticeKind, UserEvent};
 
 /// 强制校验本地路径 `path` 是否允许绑定内置远端同步：
 /// 一旦检测到目录已处于 iCloud / `OneDrive` / Dropbox / Google Drive 等系统云盘客户端托管之下，
@@ -36,6 +40,26 @@ pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
         return Err(t!("sync-double-sync-blocked", provider = provider.label()));
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type GitSyncResult = Result<git::Outcome, git::Failure>;
+
+/// 在后台进行的 Git 同步：同一窗口同一时刻只进行一次。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct GitSyncJob {
+    running: bool,
+    results: (mpsc::Sender<GitSyncResult>, mpsc::Receiver<GitSyncResult>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for GitSyncJob {
+    fn default() -> Self {
+        Self {
+            running: false,
+            results: mpsc::channel(),
+        }
+    }
 }
 
 impl App {
@@ -95,15 +119,7 @@ impl App {
                     return;
                 }
                 if profile.channel == SyncChannelKind::GitLocal {
-                    match git::sync_git_repo(&root) {
-                        Ok(msg) => {
-                            self.flash(msg);
-                            self.after_workspace_sync();
-                        }
-                        Err(error) => {
-                            self.notify(NoticeKind::Error, t!("sync-failed", error = error));
-                        }
-                    }
+                    self.start_git_sync(root);
                     return;
                 }
 
@@ -168,18 +184,40 @@ impl App {
             }
 
             if git::is_git_repo(&root) {
-                match git::sync_git_repo(&root) {
-                    Ok(msg) => {
-                        self.flash(msg);
-                        self.after_workspace_sync();
-                    }
-                    Err(error) => {
-                        self.notify(NoticeKind::Error, t!("sync-failed", error = error));
-                    }
-                }
+                self.start_git_sync(root);
             } else {
                 self.notify(NoticeKind::Warning, t!("sync-not-configured"));
             }
+        }
+    }
+
+    /// 在后台线程上对 `root` 执行 Git 同步，完成后由 [`App::poll_git_sync`] 报告结果。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_git_sync(&mut self, root: PathBuf) {
+        if self.git_sync.running {
+            self.flash(t!("sync-git-running"));
+            return;
+        }
+        self.git_sync.running = true;
+        let sender = self.git_sync.results.0.clone();
+        self.spawn_blocking_then(UserEvent::GitSynced, move || {
+            let _ = sender.send(git::sync_git_repo(&root));
+        });
+    }
+
+    /// 收取后台 Git 同步的结果。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn poll_git_sync(&mut self) {
+        while let Ok(result) = self.git_sync.results.1.try_recv() {
+            self.git_sync.running = false;
+            match result {
+                Ok(outcome) => self.flash(outcome.message()),
+                Err(failure) => self.notify(
+                    NoticeKind::Error,
+                    t!("sync-failed", error = failure.message()),
+                ),
+            }
+            self.after_workspace_sync();
         }
     }
 
