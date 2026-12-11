@@ -271,6 +271,9 @@ pub enum UserEvent {
     Replaced,
     /// 大文件的后台断行已完成。
     Wrapped,
+    /// 后台 Git 同步已结束。
+    #[cfg(not(target_arch = "wasm32"))]
+    GitSynced,
     /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
     ReplaceAllConfirmed(usize),
 }
@@ -723,6 +726,9 @@ pub struct App {
     pub(crate) export_presets: plinth_config::ExportPresets,
     /// Per-folder remote sync profile registry (`sync-profiles.json`).
     pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
+    /// 在后台进行的 Git 同步。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) git_sync: sync::GitSyncJob,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -933,6 +939,8 @@ impl App {
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
             UserEvent::Wrapped => self.poll_wraps(),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::GitSynced => self.poll_git_sync(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }
