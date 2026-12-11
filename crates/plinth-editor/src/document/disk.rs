@@ -920,7 +920,8 @@ impl Document {
         };
         let config = editorconfig::lookup(path);
         let content = content();
-        let key = key.filter(|_| crypt::is_encrypted(path) && matches!(content, OpenedContent::Text(Ok(_))));
+        let key = key
+            .filter(|_| crypt::is_encrypted(path) && matches!(content, OpenedContent::Text(Ok(_))));
         Opened {
             config,
             content,
@@ -1235,7 +1236,11 @@ fn load_encrypted(path: &Path, key: Option<Key>) -> Result<Loaded, OpenError> {
         .read_to_end(&mut bytes)?;
     let fresh = bytes.trim_ascii().is_empty();
     let Some(key) = key else {
-        return Err(OpenError::Encrypted(if fresh { Lock::New } else { Lock::Locked }));
+        return Err(OpenError::Encrypted(if fresh {
+            Lock::New
+        } else {
+            Lock::Locked
+        }));
     };
     let text = if fresh {
         String::new()

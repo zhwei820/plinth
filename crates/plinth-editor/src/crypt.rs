@@ -65,12 +65,12 @@ pub fn encrypt(text: &str, key: Key) -> String {
     data.extend_from_slice(bytes);
     data.resize(bytes.len() + pad, pad as u8);
     let mut prev = key.0;
-    for block in data.chunks_exact_mut(BLOCK) {
+    for block in data.as_chunks_mut::<BLOCK>().0 {
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
         }
         cipher.encrypt_block(GenericArray::from_mut_slice(block));
-        prev.copy_from_slice(block);
+        prev = *block;
     }
     Base64::encode_string(&data)
 }
@@ -93,9 +93,8 @@ pub fn decrypt(data: &[u8], key: Key) -> Result<String, Undecryptable> {
     }
     let cipher = key.cipher();
     let mut prev = key.0;
-    for block in bytes.chunks_exact_mut(BLOCK) {
-        let mut next = [0u8; BLOCK];
-        next.copy_from_slice(block);
+    for block in bytes.as_chunks_mut::<BLOCK>().0 {
+        let next = *block;
         cipher.decrypt_block(GenericArray::from_mut_slice(block));
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
@@ -103,7 +102,12 @@ pub fn decrypt(data: &[u8], key: Key) -> Result<String, Undecryptable> {
         prev = next;
     }
     let pad = usize::from(*bytes.last().ok_or(Undecryptable)?);
-    if pad == 0 || pad > BLOCK || !bytes[bytes.len() - pad..].iter().all(|&b| usize::from(b) == pad) {
+    if pad == 0
+        || pad > BLOCK
+        || !bytes[bytes.len() - pad..]
+            .iter()
+            .all(|&b| usize::from(b) == pad)
+    {
         return Err(Undecryptable);
     }
     bytes.truncate(bytes.len() - pad);
@@ -137,15 +141,26 @@ mod tests {
         assert_eq!(encrypt("hello", key), "n64o5K2FWwSwBxC6KNcQKg==");
         let key = Key::from_password("密码").unwrap();
         assert_eq!(encrypt("# 标题\n", key), "4GQ886Nq6kPqhjp1aB9T8g==");
-        assert_eq!(decrypt(b"4GQ886Nq6kPqhjp1aB9T8g==\n", key).unwrap(), "# 标题\n");
+        assert_eq!(
+            decrypt(b"4GQ886Nq6kPqhjp1aB9T8g==\n", key).unwrap(),
+            "# 标题\n"
+        );
     }
 
     #[test]
     fn round_trips_and_rejects_wrong_password() {
         let key = Key::from_password("密码").unwrap();
-        for text in ["", "# 标题\n\n正文\r\n", &"x".repeat(16), &"长".repeat(1000)] {
+        for text in [
+            "",
+            "# 标题\n\n正文\r\n",
+            &"x".repeat(16),
+            &"长".repeat(1000),
+        ] {
             let cipher = encrypt(text, key);
-            assert_eq!(decrypt(format!("\n{cipher}\n").as_bytes(), key).unwrap(), text);
+            assert_eq!(
+                decrypt(format!("\n{cipher}\n").as_bytes(), key).unwrap(),
+                text
+            );
         }
         let cipher = encrypt("# secret\n", key);
         let wrong = Key::from_password("other").unwrap();

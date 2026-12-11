@@ -419,3 +419,46 @@ fn encoding_and_line_endings_survive_a_restore() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// 加密文件的备份：正文加密后写出；恢复时还没有密码，备份收在占位标签上，输入密码后恢复。
+#[test]
+fn encrypted_backups_hold_no_plaintext_and_wait_for_the_password() {
+    let dir = scratch("encrypted");
+    let file = dir.join("note.c.md");
+    let key = crypt::Key::from_password("pw").unwrap();
+    fs::write(&file, crypt::encrypt("# 标题\n", key)).unwrap();
+    let backups = Backups::new(&dir.join("backups"), None);
+
+    let mut editor = Editor::default();
+    editor.open(&file);
+    assert!(editor.unlock(0, key) && editor.load(0));
+    type_into(&mut editor.documents[0], 0, "未保存的秘密\n");
+    backups
+        .snapshot(&editor.documents[0], "", 0)
+        .unwrap()
+        .write()
+        .unwrap();
+
+    let read = backups.read_all();
+    assert_eq!(read.len(), 1);
+    assert!(read[0].encrypted);
+    assert!(!read[0].text().unwrap().contains("秘密"));
+
+    // 下次启动：没有密码，标签是占位标签，备份收着。
+    let mut next = Editor::default();
+    let (index, _) = next.restore_backup(&read[0]).unwrap();
+    assert!(next.documents[index].lock().is_some());
+    assert!(next.documents[index].has_parked_backup());
+
+    // 输入密码读出文件后恢复未保存的内容。
+    assert!(next.unlock(index, key) && next.load(index));
+    let doc = &next.documents[index];
+    assert!(!doc.has_parked_backup());
+    assert!(doc.is_dirty());
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "未保存的秘密\n# 标题\n"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

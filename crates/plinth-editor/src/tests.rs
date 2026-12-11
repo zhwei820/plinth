@@ -303,3 +303,78 @@ fn pending_tabs_read_the_file_only_when_loaded() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn type_at_end(doc: &mut Document, text: &str) {
+    let at = plinth_core::Lines::end_pos(doc.text());
+    let change = plinth_core::edit::Change {
+        start: at,
+        removed: String::new(),
+        inserted: text.into(),
+    };
+    let (before, after) = (
+        doc.selection,
+        plinth_core::Selection::point(at + text.chars().count()),
+    );
+    doc.apply(plinth_core::edit::Transaction::new(
+        vec![change],
+        before,
+        after,
+        plinth_core::edit::EditKind::Other,
+    ));
+}
+
+/// 加密文件：没有密码时是占位标签，输入密码后读出明文，保存时写回密文，换密码打不开。
+#[test]
+fn encrypted_files_open_with_the_password_and_save_as_ciphertext() {
+    let dir = crate::test_util::scratch("encrypted");
+    let path = dir.join("secret.c.md");
+    let key = crypt::Key::from_password("123").unwrap();
+    std::fs::write(&path, crypt::encrypt("# 秘密\n", key)).unwrap();
+
+    let mut editor = Editor::default();
+    let index = editor.open(&path);
+    assert_eq!(editor.documents[index].lock(), Some(Lock::Locked));
+    assert!(editor.documents[index].save().is_err());
+
+    // 密码不对：仍是占位标签，原因换成密码不对。
+    let wrong = crypt::Key::from_password("456").unwrap();
+    assert!(editor.unlock(index, wrong) && editor.load(index));
+    assert_eq!(editor.documents[index].lock(), Some(Lock::Wrong));
+
+    assert!(editor.unlock(index, key) && editor.load(index));
+    let doc = &mut editor.documents[index];
+    assert_eq!(doc.lock(), None);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "# 秘密\n");
+    assert!(doc.text_editable());
+
+    type_at_end(doc, "\n正文\n");
+    doc.save().unwrap();
+    let on_disk = std::fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&on_disk).contains("正文"));
+    assert_eq!(crypt::decrypt(&on_disk, key).unwrap(), "# 秘密\n\n正文\n");
+    // 与磁盘比较时用同一个密钥解密。
+    assert_eq!(doc.disk_text().unwrap(), "# 秘密\n\n正文\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 新建的（空的）加密文件：输入的密码就是它的密码，保存时加密。
+#[test]
+fn an_empty_encrypted_file_takes_the_first_password() {
+    let dir = crate::test_util::scratch("encrypted-new");
+    let path = dir.join("new.c.md");
+    std::fs::write(&path, "").unwrap();
+
+    let mut editor = Editor::default();
+    let index = editor.open(&path);
+    assert_eq!(editor.documents[index].lock(), Some(Lock::New));
+    let key = crypt::Key::from_password("pw").unwrap();
+    assert!(editor.unlock(index, key) && editor.load(index));
+    let doc = &mut editor.documents[index];
+    type_at_end(doc, "hello\n");
+    doc.save().unwrap();
+    let on_disk = std::fs::read(&path).unwrap();
+    assert_eq!(crypt::decrypt(&on_disk, key).unwrap(), "hello\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

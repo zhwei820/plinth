@@ -227,7 +227,11 @@ impl Backups {
         let rope = doc.text().rope()?.clone();
         let encrypted = doc.path.as_deref().is_some_and(crypt::is_encrypted);
         // 加密文件没有密钥时不备份，不把明文写进备份目录。
-        let key = if encrypted { Some(doc.crypt_key()?) } else { None };
+        let key = if encrypted {
+            Some(doc.crypt_key()?)
+        } else {
+            None
+        };
 
         let mut fields = vec![
             ("anchor".to_owned(), number(doc.selection.anchor)),
@@ -492,7 +496,8 @@ impl Editor {
         }
         let key = doc.crypt_key()?;
         let text = backup.decrypted(key)?;
-        let conflict = doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)?;
+        let conflict =
+            doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)?;
         restore_format(doc, backup);
         Some((index, conflict))
     }

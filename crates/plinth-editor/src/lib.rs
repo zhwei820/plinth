@@ -66,9 +66,8 @@ pub use document::encoding::Encoding;
 pub use document::large::LargeText;
 pub use document::progress::ReadProgress;
 pub use document::{
-    COPY_LIMIT, DiskChange, Document, EDIT_LIMIT, OpenError, PictureState, PreviewKind,
-    Lock, PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary,
-    size_text,
+    COPY_LIMIT, DiskChange, Document, EDIT_LIMIT, Lock, OpenError, PictureState, PreviewKind,
+    PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use navigation::{keypath, symbols};
