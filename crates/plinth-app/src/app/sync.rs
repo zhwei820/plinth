@@ -205,6 +205,11 @@ impl App {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn git_sync_running(&self) -> bool {
+        self.git_sync.running
+    }
+
     /// 收取后台 Git 同步的结果。
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn poll_git_sync(&mut self) {
