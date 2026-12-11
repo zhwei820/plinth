@@ -316,6 +316,14 @@ impl TextField {
         }
     }
 
+    /// 创建遮盖文字的输入框（输入密码）。
+    pub fn masked() -> Self {
+        Self {
+            masked: true,
+            ..Self::default()
+        }
+    }
+
     /// 是否遮盖文字。
     pub fn is_masked(&self) -> bool {
         self.masked

@@ -123,6 +123,11 @@ editor-unsupported-pdf = PDF 文档
 editor-unsupported-binary = 二进制文件或不支持的文本编码（{ $size }），无法显示预览
 editor-unsupported-too-large = 文件过大（{ $size } GB，上限 { $limit } GB），无法显示预览
 editor-unsupported-unreadable = { $reason }，无法显示预览
+editor-encrypted-new = 新建的加密文件，设置密码后即可编辑
+editor-encrypted-locked = 文件已加密，输入密码后打开
+editor-encrypted-wrong = 密码不对，无法解开文件
+editor-encrypted-too-large = 加密文件不能超过 16 MB
+editor-encrypted-no-key = 还没有这个加密文件的密码，无法保存
 editor-size-bytes = { $count } 字节
 
 ## 外部程序。

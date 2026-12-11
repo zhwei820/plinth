@@ -163,6 +163,11 @@ impl App {
             if self.editor.active == Some(index) {
                 self.loaded_active(load_since);
                 self.run_when_loaded();
+                if self.editor.documents[index].lock().is_some()
+                    && self.overlays.form_dialog.is_none()
+                {
+                    self.show_unlock_dialog(index);
+                }
             }
         }
         // 已关闭的标签不再等待读取结果。

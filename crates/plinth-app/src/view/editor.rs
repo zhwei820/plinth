@@ -298,6 +298,10 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                             (OpenWithDefaultApp, t!("editor-open-with-default-app")),
                             (Reveal, system::reveal_label()),
                         ],
+                        Unsupported::Encrypted(_) => &[
+                            (Unlock, t!("workspace-unlock-button")),
+                            (Reveal, system::reveal_label()),
+                        ],
                         Unsupported::TooLarge(_) => &[
                             (OpenWithDefaultApp, t!("editor-open-with-default-app")),
                             (Reveal, system::reveal_label()),

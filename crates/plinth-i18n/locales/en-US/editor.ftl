@@ -135,6 +135,11 @@ editor-unsupported-pdf = PDF document
 editor-unsupported-binary = Binary file or unsupported text encoding ({ $size }); can’t show a preview
 editor-unsupported-too-large = The file is too large ({ $size } GB, limit { $limit } GB) to show a preview
 editor-unsupported-unreadable = { $reason }; can’t show a preview
+editor-encrypted-new = New encrypted file; set a password to start editing
+editor-encrypted-locked = This file is encrypted; enter the password to open it
+editor-encrypted-wrong = Wrong password; the file can’t be decrypted
+editor-encrypted-too-large = Encrypted files can’t be larger than 16 MB
+editor-encrypted-no-key = No password for this encrypted file; it can’t be saved
 editor-size-bytes = { $count ->
         [one] { $count } byte
        *[other] { $count } bytes

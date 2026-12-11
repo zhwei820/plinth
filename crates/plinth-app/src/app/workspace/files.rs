@@ -91,6 +91,8 @@ pub enum PlaceholderAction {
     QuickOpen,
     /// 空标签页上浏览笔记库主页。
     BrowseLibrary,
+    /// 加密文件输入密码。
+    Unlock,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -629,6 +631,7 @@ impl App {
                 }
             }
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
+            PlaceholderAction::Unlock => self.show_unlock_dialog(index),
             PlaceholderAction::OpenInBrowser
             | PlaceholderAction::NewNote
             | PlaceholderAction::OpenFile

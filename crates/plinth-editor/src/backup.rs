@@ -22,6 +22,7 @@ use plinth_core::Selection;
 use plinth_core::text::LineEnding;
 use ropey::Rope;
 
+use crate::crypt::{self, Key};
 use crate::{Document, Editor, Encoding};
 
 /// 备份文件第一行的前缀，用于识别文件是否由 plinth 写出，以及格式版本（当前为 1）。
@@ -70,6 +71,8 @@ pub struct Snapshot {
     header: String,
     /// 取快照时的文档内容。
     rope: Rope,
+    /// 加密文件的密钥：正文加密后写出，不在备份目录里留明文。
+    key: Option<Key>,
 }
 
 /// 从磁盘读回的备份文件的头；正文要用时才读（[`Backup::text`]）。
@@ -104,6 +107,8 @@ pub struct Backup {
     pub encoding: Option<Encoding>,
     /// 备份时新输入的换行使用的行尾；缺失时为 `None`，沿用打开文件时识别出的行尾。
     pub line_ending: Option<LineEnding>,
+    /// 正文是否按对应的加密文件的密码加密（见 [`crate::crypt`]）：恢复时要等用户输入密码。
+    pub encrypted: bool,
 }
 
 impl Backups {
@@ -220,6 +225,9 @@ impl Backups {
             return None;
         }
         let rope = doc.text().rope()?.clone();
+        let encrypted = doc.path.as_deref().is_some_and(crypt::is_encrypted);
+        // 加密文件没有密钥时不备份，不把明文写进备份目录。
+        let key = if encrypted { Some(doc.crypt_key()?) } else { None };
 
         let mut fields = vec![
             ("anchor".to_owned(), number(doc.selection.anchor)),
@@ -243,6 +251,9 @@ impl Backups {
         if doc.in_conflict() {
             fields.push(("conflict".to_owned(), Json::Bool(true)));
         }
+        if encrypted {
+            fields.push(("encrypted".to_owned(), Json::Bool(true)));
+        }
         if let Some(key) = doc.encoding.key() {
             fields.push(("encoding".to_owned(), Json::String(key.to_owned())));
         }
@@ -258,6 +269,7 @@ impl Backups {
             file: self.file_for(doc, untitled),
             header,
             rope,
+            key,
         })
     }
 
@@ -329,9 +341,7 @@ impl Snapshot {
             buf.extend_from_slice(MAGIC.as_bytes());
             buf.extend_from_slice(self.header.as_bytes());
             buf.push(b'\n');
-            for chunk in self.rope.chunks() {
-                buf.extend_from_slice(chunk.as_bytes());
-            }
+            self.write_body(&mut buf)?;
             return plinth_backend::fs::write(&self.file, buf);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -355,9 +365,7 @@ impl Snapshot {
                 out.write_all(MAGIC.as_bytes())?;
                 out.write_all(self.header.as_bytes())?;
                 out.write_all(b"\n")?;
-                for chunk in self.rope.chunks() {
-                    out.write_all(chunk.as_bytes())?;
-                }
+                self.write_body(&mut out)?;
                 let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
                 // 只保证内容先于改名落盘（`plinth_config::files::sync_file`），不等磁盘清空写缓存：
                 // 备份在编辑的间隙反复写，断电时最多丢失最近这一次。
@@ -373,6 +381,18 @@ impl Snapshot {
             }
             result
         }
+    }
+}
+
+impl Snapshot {
+    /// 写出正文：加密文件的正文加密后写出。
+    fn write_body(&self, out: &mut dyn Write) -> io::Result<()> {
+        if let Some(key) = self.key {
+            return out.write_all(crypt::encrypt(&self.rope.to_string(), key).as_bytes());
+        }
+        self.rope
+            .chunks()
+            .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
     }
 }
 
@@ -419,6 +439,9 @@ impl Editor {
     /// 文件现在无法打开或只读（例如被替换成二进制文件）时，内容放进一个新的未命名标签，不会丢失；
     /// 备份的正文读不出来（文件损坏、不是 UTF-8 文本）时不恢复，返回 `None`，备份文件保留不变。
     pub fn restore_backup(&mut self, backup: &Backup) -> Option<(usize, bool)> {
+        if backup.encrypted {
+            return self.restore_encrypted_backup(backup);
+        }
         // 正文在这里才读，读完这一个备份就释放，不和其他备份的正文同时留在内存里。
         let text = backup.text().ok()?;
         let index = match &backup.path {
@@ -451,6 +474,62 @@ impl Editor {
         doc.restore_unsaved(&text, None, backup.selection, false);
         restore_format(doc, backup);
         Some((index, false))
+    }
+}
+
+impl Editor {
+    /// 恢复加密文件的备份：文件已经解开（本进程里输入过密码）时直接恢复；否则打开成还没解开的
+    /// 标签，备份先收在标签上（[`Document::park_backup`]），输入密码读出文件后再恢复。
+    ///
+    /// 备份没有对应的文件路径时不恢复，返回 `None`，备份文件保留不变。
+    fn restore_encrypted_backup(&mut self, backup: &Backup) -> Option<(usize, bool)> {
+        let path = backup.path.as_deref()?;
+        let index = self.open(path);
+        let doc = &mut self.documents[index];
+        if doc.lock().is_some() {
+            doc.park_backup(backup.clone());
+            return Some((index, false));
+        }
+        let key = doc.crypt_key()?;
+        let text = backup.decrypted(key)?;
+        let conflict = doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)?;
+        restore_format(doc, backup);
+        Some((index, conflict))
+    }
+}
+
+impl Backup {
+    /// 读出加密备份的正文并用 `key` 解密；读不了或解不开时返回 `None`。
+    fn decrypted(&self, key: Key) -> Option<String> {
+        crypt::decrypt(self.text().ok()?.as_bytes(), key).ok()
+    }
+}
+
+impl Document {
+    /// 恢复收着的加密备份（见 [`Document::park_backup`]）：文件已用密钥读出后调用。
+    ///
+    /// 备份解不开（文件之后换了密码）时继续收着，备份文件保留不变。
+    pub(crate) fn restore_parked_backup(&mut self) {
+        let Some(key) = self.crypt_key() else {
+            return;
+        };
+        if !self.holds_file_text() {
+            return;
+        }
+        let Some(backup) = self.take_parked_backup() else {
+            return;
+        };
+        match backup.decrypted(key) {
+            Some(text) => {
+                if self
+                    .restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)
+                    .is_some()
+                {
+                    restore_format(self, &backup);
+                }
+            }
+            None => self.park_backup(backup),
+        }
     }
 }
 
@@ -523,6 +602,7 @@ fn read_header(file: &Path) -> Option<Backup> {
             Some("cr") => Some(LineEnding::Cr),
             _ => None,
         },
+        encrypted: header.get("encrypted").and_then(Json::as_bool) == Some(true),
     })
 }
 

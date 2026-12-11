@@ -13,6 +13,7 @@ pub(super) mod background_save;
 pub(crate) mod cloud;
 pub(super) mod compare;
 pub(super) mod copying;
+pub(super) mod encrypted;
 pub(super) mod file_drop;
 pub(super) mod files;
 pub(crate) mod flat_list;

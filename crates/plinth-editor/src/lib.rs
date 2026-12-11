@@ -270,6 +270,7 @@ impl Editor {
             path: doc.path.clone()?,
             as_text: doc.reads_as_text(),
             encoding: doc.reads_with(),
+            key: doc.crypt_key(),
             progress: ReadProgress::default(),
         })
     }
@@ -296,6 +297,7 @@ impl Editor {
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
         replace_document(doc, fresh);
+        doc.restore_parked_backup();
         Some(index)
     }
 
@@ -321,6 +323,22 @@ impl Editor {
         } else {
             Document::pending(doc.id, path)
         };
+        replace_document(doc, fresh);
+        true
+    }
+
+    /// 用密钥 `key` 重新读取第 `index` 个标签（还没解开的加密文件），返回是否要读取：之后同
+    /// [`Editor::reopen`]，在后台读取。密钥不对时读出来仍是占位标签（[`Lock::Wrong`]）。
+    pub fn unlock(&mut self, index: usize, key: crypt::Key) -> bool {
+        let Some(doc) = self.documents.get_mut(index) else {
+            return false;
+        };
+        let (Some(path), Some(Unsupported::Encrypted(_))) = (doc.path.clone(), &doc.unsupported)
+        else {
+            return false;
+        };
+        let mut fresh = Document::pending(doc.id, path);
+        fresh.set_crypt_key(key);
         replace_document(doc, fresh);
         true
     }
@@ -755,6 +773,8 @@ pub struct LoadJob {
     as_text: bool,
     /// 用户选的编码；有时按它解码。
     encoding: Option<Encoding>,
+    /// 加密文件的密钥。
+    key: Option<crypt::Key>,
     progress: ReadProgress,
 }
 
@@ -777,6 +797,7 @@ impl LoadJob {
                 self.as_text,
                 self.encoding,
                 Some(&self.progress),
+                self.key,
             ),
             id: self.id,
             path: self.path,
@@ -803,6 +824,7 @@ fn replace_document(slot: &mut Document, mut fresh: Document) {
     fresh.set_locked(slot.is_locked());
     fresh.set_all_locked(slot.all_locked());
     fresh.adopt_parked(slot);
+    fresh.adopt_parked_backup(slot);
     *slot = fresh;
 }
 

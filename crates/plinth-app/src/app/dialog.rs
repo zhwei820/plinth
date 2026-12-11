@@ -78,6 +78,15 @@ pub(crate) enum FormKind {
     },
     /// 添加或编辑本地笔记的属性。
     Property(crate::app::preview::markdown::properties::PropertyEdit),
+    /// 输入加密文件的密码；新建的加密文件要输两遍。
+    Unlock {
+        /// 加密文件的标签。
+        id: plinth_editor::DocumentId,
+        /// 文件名。
+        name: String,
+        /// 为什么还打不开。
+        lock: plinth_editor::Lock,
+    },
 }
 
 impl FormKind {
@@ -87,6 +96,7 @@ impl FormKind {
             FormKind::RenameGroup => QuestionView::rename_group(),
             FormKind::RenameEntry { kind, .. } => QuestionView::rename_entry(*kind),
             FormKind::Property(edit) => edit.view(),
+            FormKind::Unlock { name, lock, .. } => QuestionView::unlock(name, *lock),
         }
     }
 }
@@ -193,6 +203,11 @@ impl App {
                 confirm: t!("workspace-tree-rename-button"),
                 enabled: !dialog.name.text().trim().is_empty(),
             },
+            FormKind::Unlock { lock, .. } => FormPlan {
+                confirm: t!("workspace-unlock-confirm"),
+                enabled: !dialog.name.text().is_empty()
+                    && (*lock != plinth_editor::Lock::New || !dialog.second.text().is_empty()),
+            },
         }
     }
 
@@ -223,6 +238,7 @@ impl App {
                 }
                 self.submit_property(edit);
             }
+            FormKind::Unlock { id, lock, .. } => self.submit_unlock(id, lock),
         }
         self.request_redraw();
     }

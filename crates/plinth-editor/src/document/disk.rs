@@ -7,6 +7,7 @@ use plinth_backend::fs::{Metadata, SaveError, SaveOptions, Stamp};
 use plinth_i18n::t;
 
 use super::progress::{Counted, ReadProgress};
+use crate::crypt::{self, Key};
 
 mod append;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,6 +45,7 @@ pub struct Reread {
     encoding: Encoding,
     /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
     chosen: Option<Encoding>,
+    key: Option<Key>,
     revision: u64,
     append: Option<append::Append>,
 }
@@ -58,12 +60,13 @@ impl Reread {
             allow_binary,
             encoding,
             chosen,
+            key,
             revision,
             append,
         } = self;
         let outcome = match append.and_then(|a| a.read(&path)) {
             Some(appended) => Outcome::Appended(appended),
-            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding)),
+            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding, key)),
         };
         DiskRead {
             path,
@@ -86,6 +89,7 @@ pub struct DiskRead {
 pub struct EncodingReread {
     path: PathBuf,
     encoding: Encoding,
+    key: Option<Key>,
     revision: u64,
 }
 
@@ -93,7 +97,7 @@ impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
         EncodingRead {
-            loaded: load_as(&self.path, self.encoding),
+            loaded: load_as(&self.path, self.encoding, self.key),
             path: self.path,
             encoding: self.encoding,
             revision: self.revision,
@@ -123,6 +127,7 @@ pub struct DiskTake {
     encoding: Encoding,
     /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
     chosen: Option<Encoding>,
+    key: Option<Key>,
     /// 发起时文档的内容；可以逐行比较、按一次编辑换上新内容时为 `Some`。
     current: Option<Rope>,
     revision: u64,
@@ -132,7 +137,7 @@ impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> DiskTaken {
         let binary = self.encoding == Encoding::Binary;
-        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding);
+        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding, self.key);
         let changes = match (&loaded, &self.current) {
             (Ok(fresh), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
@@ -173,6 +178,8 @@ pub struct DiskTaken {
 pub struct Opened {
     config: FileConfig,
     content: OpenedContent,
+    /// 解开了加密文件的密钥。
+    key: Option<Key>,
 }
 
 /// 打开时读到了什么。
@@ -259,7 +266,7 @@ impl Document {
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
     fn write_content(&self, target: &Path) -> io::Result<Metadata> {
         let written = match &self.text {
-            Content::Rope(rope) => write_rope(target, rope, self.encoding)?,
+            Content::Rope(rope) => write_rope(target, rope, self.encoding, self.crypt)?,
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
@@ -387,7 +394,7 @@ impl Document {
         if plinth_backend::fs::metadata(path)?.len > LARGE_FILE {
             return Err(too_large());
         }
-        match load_with(path, false, self.encoding, None)?.text {
+        match load_with(path, false, self.encoding, None, self.crypt)?.text {
             Content::Rope(rope) => Ok(rope.to_string()),
             Content::Large(_) => Err(too_large()),
         }
@@ -421,6 +428,7 @@ impl Document {
             path,
             encoding: self.encoding,
             chosen: self.chosen,
+            key: self.crypt,
             current,
             revision: self.revision,
         })
@@ -618,13 +626,16 @@ impl Document {
             return DiskSync::Done(DiskChange::Conflict);
         }
 
+        // 加密文件末尾追加的明文对应的不是密文末尾追加的字节，只能整个重读。
+        let append = self.append_source().filter(|_| !crypt::is_encrypted(&path));
         DiskSync::Reread(Reread {
             path,
             allow_binary: self.encoding == Encoding::Binary,
             encoding: self.encoding,
             chosen: self.chosen,
+            key: self.crypt,
             revision: self.revision,
-            append: self.append_source(),
+            append,
         })
     }
 
@@ -695,6 +706,7 @@ impl Document {
         Ok(EncodingReread {
             path: path.clone(),
             encoding,
+            key: self.crypt,
             revision: self.revision,
         })
     }
@@ -785,6 +797,44 @@ impl Document {
         !self.pending && self.unsupported.is_none()
     }
 
+    /// 加密文件（见 [`crate::crypt`]）的密钥；解开了的加密文件才有。
+    pub fn crypt_key(&self) -> Option<Key> {
+        self.crypt
+    }
+
+    pub(crate) fn set_crypt_key(&mut self, key: Key) {
+        self.crypt = Some(key);
+    }
+
+    /// 还没解开的加密文件为什么打不开；不是这种占位标签时为 `None`。
+    pub fn lock(&self) -> Option<Lock> {
+        match &self.unsupported {
+            Some(Unsupported::Encrypted(lock)) => Some(*lock),
+            _ => None,
+        }
+    }
+
+    /// 是否收着恢复现场时还没解开的加密备份（见 [`Document::park_backup`]）。
+    pub fn has_parked_backup(&self) -> bool {
+        self.parked_backup.is_some()
+    }
+
+    /// 收着加密文件的备份 `backup`，等输入密码读出文件后再恢复：恢复现场时还没有密码。
+    pub(crate) fn park_backup(&mut self, backup: crate::backup::Backup) {
+        self.parked_backup = Some(backup);
+    }
+
+    pub(crate) fn take_parked_backup(&mut self) -> Option<crate::backup::Backup> {
+        self.parked_backup.take()
+    }
+
+    /// 同一个标签换成新读取的文档时接过 `old` 收着的备份。
+    pub(crate) fn adopt_parked_backup(&mut self, old: &mut Document) {
+        if self.parked_backup.is_none() {
+            self.parked_backup = old.parked_backup.take();
+        }
+    }
+
     /// 尚未读取的文档读取时用的编码：用户选的（见 `Document::chosen`），没有选时为 `None`。
     pub fn reads_with(&self) -> Option<Encoding> {
         self.chosen
@@ -829,7 +879,7 @@ impl Document {
     /// 调用）：图片、xlsx 工作簿、docx 和 PDF 只读修改时间（解码、读取另由界面交给后台），其余按
     /// 文本读；同时读适用的 `.editorconfig`。
     pub fn read_any(path: &Path) -> Opened {
-        Self::read(path, false, None, None)
+        Self::read(path, false, None, None, None)
     }
 
     /// 与 [`Document::read_any`] 相同；`as_text` 为 `true` 时图片和二进制文件也按文本读入
@@ -839,6 +889,7 @@ impl Document {
         as_text: bool,
         encoding: Option<Encoding>,
         progress: Option<&ReadProgress>,
+        key: Option<Key>,
     ) -> Opened {
         let mtime = || {
             plinth_backend::fs::metadata(path)
@@ -862,14 +913,19 @@ impl Document {
             {
                 OpenedContent::Pdf(mtime())
             } else if let Some(encoding) = encoding.filter(|e| *e != Encoding::Utf8) {
-                OpenedContent::Text(load_as(path, encoding))
+                OpenedContent::Text(load_as(path, encoding, key))
             } else {
-                OpenedContent::Text(load_with(path, as_text, Encoding::Utf8, progress))
+                OpenedContent::Text(load_with(path, as_text, Encoding::Utf8, progress, key))
             }
         };
         let config = editorconfig::lookup(path);
         let content = content();
-        Opened { config, content }
+        let key = key.filter(|_| crypt::is_encrypted(path) && matches!(content, OpenedContent::Text(Ok(_))));
+        Opened {
+            config,
+            content,
+            key,
+        }
     }
 
     /// 用后台读好的 `opened`（[`Document::read_any`]）建文档，自身不访问磁盘；结果和
@@ -910,7 +966,10 @@ impl Document {
                 document.unsupported = Some(Unsupported::Pdf);
                 document.disk_mtime = mtime;
             }
-            OpenedContent::Text(Ok(loaded)) => document.set_content(loaded),
+            OpenedContent::Text(Ok(loaded)) => {
+                document.set_content(loaded);
+                document.crypt = opened.key;
+            }
             OpenedContent::Text(Err(e)) => {
                 document.readonly = true;
                 document.unsupported = Some(e.into());
@@ -965,7 +1024,10 @@ impl Document {
 /// 无法解码的字节替换为 U+FFFD，编码记为 `Lossy`；文件超过 `LARGE_FILE` 时返回错误。修改时间
 /// 和大小取自同一个已打开的文件、在读取内容之前获取：读取期间文件被其他程序修改时，记录的
 /// 修改时间早于实际内容，之后的磁盘同步仍能发现这次修改。
-fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
+fn load_as(path: &Path, encoding: Encoding, key: Option<Key>) -> Result<Loaded, OpenError> {
+    if crypt::is_encrypted(path) {
+        return load_encrypted(path, key);
+    }
     let mut opened = plinth_backend::fs::open(path, 0)?;
     let mtime = opened.metadata.modified;
     if opened.metadata.len > OPEN_LIMIT {
@@ -1023,17 +1085,18 @@ fn load_chosen(
     chosen: Option<Encoding>,
     allow_binary: bool,
     encoding: Encoding,
+    key: Option<Key>,
 ) -> Result<Loaded, OpenError> {
     match chosen {
-        Some(chosen) => load_as(path, chosen),
-        None => load_with(path, allow_binary, encoding, None),
+        Some(chosen) => load_as(path, chosen, key),
+        None => load_with(path, allow_binary, encoding, None, key),
     }
 }
 
 /// 读入文件；开头 `BINARY_SNIFF` 字节内含 NUL 时视为二进制文件，`allow_binary` 为 `true` 时
 /// 仍然读入，编码记为 `Binary`。
 pub(super) fn load(path: &Path, allow_binary: bool) -> Result<Loaded, OpenError> {
-    load_with(path, allow_binary, Encoding::Utf8, None)
+    load_with(path, allow_binary, Encoding::Utf8, None, None)
 }
 
 /// 与 [`load`] 相同，但非 UTF-8 的文件优先按 `prefer`（用户通过「通过编码重新打开」选择的编码）
@@ -1045,7 +1108,11 @@ fn load_with(
     allow_binary: bool,
     prefer: Encoding,
     progress: Option<&ReadProgress>,
+    key: Option<Key>,
 ) -> Result<Loaded, OpenError> {
+    if crypt::is_encrypted(path) {
+        return load_encrypted(path, key);
+    }
     let mut opened = plinth_backend::fs::open(path, BINARY_SNIFF)?;
     let size = opened.metadata.len;
     let mtime = opened.metadata.modified;
@@ -1151,6 +1218,45 @@ fn load_with(
     })
 }
 
+/// 读入加密文件并用 `key` 解密（见 [`crate::crypt`]）。
+///
+/// 文件为空（新建的加密文件）时内容为空，但仍要先有密钥：保存时用它加密。
+fn load_encrypted(path: &Path, key: Option<Key>) -> Result<Loaded, OpenError> {
+    let mut opened = plinth_backend::fs::open(path, 0)?;
+    let (mtime, size) = (opened.metadata.modified, opened.metadata.len);
+    if size > LARGE_FILE {
+        return Err(OpenError::Io(io::Error::other(t!(
+            "editor-encrypted-too-large"
+        ))));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    (opened.reader()?)
+        .take(LARGE_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    let fresh = bytes.trim_ascii().is_empty();
+    let Some(key) = key else {
+        return Err(OpenError::Encrypted(if fresh { Lock::New } else { Lock::Locked }));
+    };
+    let text = if fresh {
+        String::new()
+    } else {
+        crypt::decrypt(&bytes, key).map_err(|_| OpenError::Encrypted(Lock::Wrong))?
+    };
+    let rope = Rope::from_str(&text);
+    Ok(Loaded {
+        line_ending: LineEnding::detect(&rope),
+        text: Content::Rope(rope),
+        encoding: Encoding::Utf8,
+        mtime,
+        len: bytes.len() as u64,
+    })
+}
+
+/// 写加密文件 `target` 时没有密钥的错误。
+fn no_key() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, t!("editor-encrypted-no-key"))
+}
+
 /// 把 `write` 写出的内容原子地保存到 `path`，返回写入后的文件信息，见 [`plinth_backend::fs::save`]。
 ///
 /// `bom` 为 `true` 时先写入 UTF-8 BOM；`in_memory` 为 `true` 时写出的内容全部在内存中，改名替换
@@ -1243,6 +1349,10 @@ fn write_large(
     encoding: Encoding,
     destination: SaveDestination,
 ) -> io::Result<Metadata> {
+    // 加密文件读入时整个在内存里，不会是按需读取的大文件；大文件另存为加密文件时不写出明文。
+    if crypt::is_encrypted(target) {
+        return Err(io::Error::other(t!("editor-encrypted-too-large")));
+    }
     destination.check(target)?;
     let validate = |path: &Path| destination.check(path);
     let options = SaveOptions {
@@ -1263,7 +1373,19 @@ fn write_large(
 ///
 /// 非 UTF-8 编码（GBK、UTF-16 等）按原编码写回；遇到该编码无法表示的字符时不写入，并在错误
 /// 信息中指出该字符。
-fn write_rope(target: &Path, rope: &Rope, encoding: Encoding) -> io::Result<Metadata> {
+///
+/// 加密文件（见 [`crate::crypt`]）一律按 UTF-8 加密后写出；没有密钥时不写入。
+fn write_rope(
+    target: &Path,
+    rope: &Rope,
+    encoding: Encoding,
+    key: Option<Key>,
+) -> io::Result<Metadata> {
+    if crypt::is_encrypted(target) {
+        let key = key.ok_or_else(no_key)?;
+        let data = crypt::encrypt(&rope.to_string(), key);
+        return write_atomic(target, false, true, |out| out.write_all(data.as_bytes()));
+    }
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
         return write_atomic(target, encoding == Encoding::Utf8Bom, true, |out| {
             rope.chunks()
