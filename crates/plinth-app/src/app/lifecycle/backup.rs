@@ -411,6 +411,11 @@ impl App {
         for index in 0..self.editor.documents.len() {
             let doc = &self.editor.documents[index];
             let id = doc.id;
+            // 还没输入密码的加密文件：恢复出的备份原样留着，等解开后再恢复。
+            if doc.has_parked_backup() {
+                unchanged.push(id);
+                continue;
+            }
             if !Backups::wanted(doc) {
                 if let Some(old) = self.backup.written.remove(&id) {
                     removes.push((id, old.file));
@@ -479,6 +484,10 @@ impl App {
             let wanted = Backups::wanted(doc);
             match self.backup.written.get(&doc.id) {
                 None => wanted,
+                Some(_) if doc.has_parked_backup() => {
+                    tracked += 1;
+                    false
+                }
                 Some(written) => {
                     tracked += 1;
                     !wanted || !written.current(doc, backups.dir())
