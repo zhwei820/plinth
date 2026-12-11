@@ -97,6 +97,9 @@ pub enum Request {
     SettingsReleaseNotes,
     /// Open a workspace settings file in the editor window that opened Settings.
     SettingsOpenFile(PathBuf),
+    /// Run workspace sync in the editor window that opened Settings.
+    #[cfg(not(target_arch = "wasm32"))]
+    SettingsSyncWorkspace,
     /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
@@ -671,6 +674,12 @@ impl Plinth {
                         if let Some(app) = self.settings_document() {
                             app.raise();
                             app.open_path(&path);
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Request::SettingsSyncWorkspace => {
+                        if let Some(app) = self.settings_document() {
+                            app.sync_active_workspace();
                         }
                     }
                     Request::RestoreWindow(folder) => {

@@ -249,7 +249,13 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncNow => {
                 self.settings.selected = setting;
-                self.sync_active_workspace();
+                if self.settings.standalone {
+                    self.link
+                        .shared
+                        .request(crate::plinth::Request::SettingsSyncWorkspace);
+                } else {
+                    self.sync_active_workspace();
+                }
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
