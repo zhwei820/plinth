@@ -34,7 +34,11 @@ const APP_NAME: &str = "Plinth";
 /// # Errors
 ///
 /// 不在 macOS 上、目标不认识、构建或签名失败时返回原因。
-pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), String> {
+pub fn app(
+    target: Option<&str>,
+    prebuilt: bool,
+    experimental: bool,
+) -> Result<(PathBuf, String), String> {
     if !cfg!(target_os = "macos") {
         return Err("应用包只能在 macOS 上做".into());
     }
@@ -49,7 +53,11 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         }
     };
     if !prebuilt {
-        build_release(target.as_slice())?;
+        if experimental {
+            build_experimental(target)?;
+        } else {
+            build_release(target.as_slice())?;
+        }
     }
     let io = |e: std::io::Error| e.to_string();
     let release = root().join("target/release");
@@ -66,6 +74,10 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     std::fs::create_dir_all(contents.join("MacOS")).map_err(io)?;
     std::fs::create_dir_all(contents.join("Resources")).map_err(io)?;
     std::fs::copy(built.join("plinth"), contents.join("MacOS/plinth")).map_err(io)?;
+    // 内置终端的辅助进程；主程序在自己旁边找它，必须在签名之前放进去。
+    if experimental {
+        std::fs::copy(built.join("plinth-pty"), contents.join("MacOS/plinth-pty")).map_err(io)?;
+    }
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
     let updates = sparkle::UpdateConfig::load();
@@ -96,6 +108,26 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
         );
     }
     Ok((app, version.to_owned()))
+}
+
+/// 打开 `experimental-modules`（内置终端、工作区同步等）构建 release 的 plinth 和终端辅助进程
+/// `plinth-pty`。
+fn build_experimental(target: Option<&str>) -> Result<(), String> {
+    let mut command = Command::new(env!("CARGO"));
+    command
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "plinth",
+            "-p",
+            "plinth-pty",
+        ])
+        .args(["--features", "plinth-app/experimental-modules"])
+        .args(target.iter().flat_map(|t| ["--target", t]))
+        .current_dir(root());
+    run(&mut command)
 }
 
 /// 返回 Rust 的架构名 `arch`（`std::env::consts::ARCH`）在 macOS 上的叫法：`arm64` 或 `x86_64`。
@@ -186,7 +218,7 @@ pub fn dmg(signed: Option<&Path>, output: Option<&Path>) -> Result<(), String> {
                 .arg(app))?;
             (app.to_path_buf(), bundle_version(app)?)
         }
-        None => app(None, false)?,
+        None => app(None, false, false)?,
     };
     let arch = app_arch(&app)?;
     // 卷图标用应用里的图标。

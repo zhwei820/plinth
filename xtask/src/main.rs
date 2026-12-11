@@ -4,9 +4,10 @@
 //! cargo xtask samples          生成测试样本到 target/samples/
 //! cargo xtask bench [次数] [--record 路径] [--compare 路径]
 //!                              构建 release，测启动、内存、滚动，对照预算并落盘趋势（默认启动测 20 次）
-//! cargo xtask app [--target 目标] [--no-build]
+//! cargo xtask app [--target 目标] [--no-build] [--experimental]
 //!                              构建 release，组成临时签名的 macOS 应用 plinth.app；目标是
-//!                              aarch64-apple-darwin 或 x86_64-apple-darwin，默认本机的架构
+//!                              aarch64-apple-darwin 或 x86_64-apple-darwin，默认本机的架构；
+//!                              --experimental 打开 experimental-modules 并带上 plinth-pty
 //! cargo xtask sparkle          取得固定版本的 Sparkle，输出 Sparkle 的工具目录（发布更新用）
 //! cargo xtask linux-appcast 目录 地址 AppImage…
 //!                              生成签名的 Linux 版 appcast（发布更新用）
@@ -43,7 +44,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("app") => app_options(&args[1..])
-            .and_then(|(target, prebuilt)| dmg::app(target, prebuilt))
+            .and_then(|(target, prebuilt, experimental)| dmg::app(target, prebuilt, experimental))
             .map(|(app, version)| {
                 println!("{}（{version}）", app.display());
                 true
@@ -78,7 +79,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] [--experimental] | icons 目录 | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }
@@ -120,19 +121,22 @@ fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
     Ok(opts)
 }
 
-/// 解析 `app` 的目标架构参数（`--target`）和是否跳过构建（`--no-build`）。
-fn app_options(args: &[String]) -> Result<(Option<&str>, bool), String> {
+/// 解析 `app` 的目标架构参数（`--target`）、是否跳过构建（`--no-build`）和是否打开实验模块
+/// （`--experimental`）。
+fn app_options(args: &[String]) -> Result<(Option<&str>, bool, bool), String> {
     let mut target = None;
     let mut prebuilt = false;
+    let mut experimental = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--target" => target = Some(args.next().ok_or("--target 后面要跟目标")?.as_str()),
             "--no-build" => prebuilt = true,
+            "--experimental" => experimental = true,
             other => return Err(format!("app 不认识参数 {other}")),
         }
     }
-    Ok((target, prebuilt))
+    Ok((target, prebuilt, experimental))
 }
 
 /// 解析 `dmg` 的已有应用路径（`--app`）和输出路径（`--output`）。
