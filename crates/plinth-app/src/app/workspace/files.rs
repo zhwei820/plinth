@@ -221,6 +221,11 @@ impl App {
         self.config.preview_on_click == Some(true)
     }
 
+    /// 写作界面里单击文件树中的文件是否替换当前标签（`tree.replaceTabOnClick`，未设置时为是）。
+    pub(in crate::app) fn replace_tab_on_click(&self) -> bool {
+        self.config.replace_tab_on_click != Some(false)
+    }
+
     /// 返回预览标签的序号；未启用预览标签、预览标签已关闭或已修改时为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
@@ -294,7 +299,7 @@ impl App {
                 .tabs()
                 .iter()
                 .any(|doc| doc.path.as_deref() == Some(canonical.as_path()));
-            let replaceable = (!force_new_tab)
+            let replaceable = (!force_new_tab && self.replace_tab_on_click())
                 .then(|| self.replaceable_active_tab())
                 .flatten();
             let placeholder_to_drop = (!force_new_tab && already_in_pane)

@@ -71,6 +71,29 @@ pub enum OpenError {
     Binary(u64),
     /// 文件超过 `OPEN_LIMIT`，值为文件大小（字节）。
     TooLarge(u64),
+    /// 加密文件（见 [`crate::crypt`]）还没有密码，或者密码不对。
+    Encrypted(Lock),
+}
+
+/// 加密文件为什么还打不开。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// 文件是空的（新建的加密文件）：输入的密码就是它以后的密码。
+    New,
+    /// 还没有输入密码。
+    Locked,
+    /// 输入的密码解不开。
+    Wrong,
+}
+
+impl std::fmt::Display for Lock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Lock::New => t!("editor-encrypted-new"),
+            Lock::Locked => t!("editor-encrypted-locked"),
+            Lock::Wrong => t!("editor-encrypted-wrong"),
+        })
+    }
 }
 
 impl std::fmt::Display for OpenError {
@@ -83,6 +106,7 @@ impl std::fmt::Display for OpenError {
                 size = size >> 20,
                 limit = OPEN_LIMIT >> 30
             )),
+            OpenError::Encrypted(lock) => write!(f, "{lock}"),
         }
     }
 }
@@ -247,6 +271,8 @@ pub enum Unsupported {
     TooLarge(u64),
     /// 无法读取，例如没有权限或文件不存在；内容是显示给用户的原因。
     Unreadable(String),
+    /// 加密文件，要先输入密码。
+    Encrypted(Lock),
 }
 
 impl Unsupported {
@@ -264,6 +290,7 @@ impl From<OpenError> for Unsupported {
         match error {
             OpenError::Binary(size) => Unsupported::Binary(size),
             OpenError::TooLarge(size) => Unsupported::TooLarge(size),
+            OpenError::Encrypted(lock) => Unsupported::Encrypted(lock),
             OpenError::Io(e) => Unsupported::Unreadable(match e.kind() {
                 io::ErrorKind::NotFound => t!("editor-unreadable-not-found").to_owned(),
                 io::ErrorKind::PermissionDenied => t!("editor-unreadable-permission").to_owned(),
@@ -293,6 +320,7 @@ impl std::fmt::Display for Unsupported {
             Unsupported::Unreadable(reason) => {
                 f.write_str(&t!("editor-unsupported-unreadable", reason = reason))
             }
+            Unsupported::Encrypted(lock) => write!(f, "{lock}"),
         }
     }
 }
@@ -595,6 +623,11 @@ pub struct Document {
     /// 用户通过「通过编码重新打开」选的编码：之后从磁盘重新读取时按它解码，不再识别编码，也不
     /// 再判断是否二进制。
     chosen: Option<Encoding>,
+    /// 加密文件（见 [`crate::crypt`]）的密钥：读出内容后一直留着，保存、重读、备份都用它。
+    crypt: Option<crate::crypt::Key>,
+    /// 恢复现场时还没解开的加密文件的备份：输入密码读出文件后再恢复（见
+    /// [`Document::park_backup`]）。
+    parked_backup: Option<crate::backup::Backup>,
     /// 文档是否由空草稿开始，删空后关闭无需提示。
     started_empty: bool,
 }
@@ -683,6 +716,8 @@ impl Document {
             pending: false,
             pending_as_text: false,
             chosen: None,
+            crypt: None,
+            parked_backup: None,
             started_empty,
         }
     }

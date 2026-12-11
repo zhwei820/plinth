@@ -174,6 +174,7 @@ cmd-delete-file = Delete
 cmd-delete-file-permanently = Delete Permanently
 cmd-open-selected = Open
 cmd-preview-selected = Open (Keep Focus in File Tree)
+cmd-collapse-folders = Collapse All Folders in File Tree
 cmd-find-in-folder = Find in Folder…
 cmd-toggle-sidebar = Show or Hide Sidebar
 cmd-focus-sidebar = Focus Sidebar

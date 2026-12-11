@@ -458,3 +458,56 @@ fn typing_jumps_to_names_and_home_end_page_keys_move() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn middle_click_and_opening_a_selection_keep_earlier_tabs() {
+    let dir = sample_folder("tree-open-new-tab");
+    let mut app = blank_app(false);
+    // 写作界面里单击替换当前标签，新标签要靠中键或「打开」多选。
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    paint(&mut app);
+    let open_names = |app: &App| -> Vec<String> {
+        let mut names: Vec<String> = app
+            .editor
+            .tabs()
+            .iter()
+            .filter_map(|d| d.path.as_ref())
+            .map(|p| plinth_editor::display_name(p).into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    let a = row_of(&app, "a.txt");
+    let docker = row_of(&app, "Dockerfile");
+    let cargo = row_of(&app, "Cargo.toml");
+    let short = row_of(&app, "short.rs");
+    click_row_with(&mut app, a, ModifiersState::empty());
+    assert_eq!(open_names(&app), ["a.txt"]);
+
+    let at = tree_row_center(&app, docker);
+    app.on_mouse_move(at.0, at.1);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    assert_eq!(open_names(&app), ["Dockerfile", "a.txt"]);
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+    assert_eq!(app.focus, Focus::Tree);
+
+    let rows = app.editor.workspace.as_ref().unwrap().rows();
+    let picked = vec![rows[cargo].path.clone(), rows[short].path.clone()];
+    app.editor.workspace.as_mut().unwrap().select_paths(&picked);
+    app.open_tree_selection();
+    assert_eq!(
+        open_names(&app),
+        ["Cargo.toml", "Dockerfile", "a.txt", "short.rs"]
+    );
+
+    // 关掉「单击替换当前标签页」后，单击也新开标签。
+    app.config.replace_tab_on_click = Some(false);
+    let data = row_of(&app, "data.bin");
+    click_row_with(&mut app, data, ModifiersState::empty());
+    assert_eq!(open_names(&app).len(), 5);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

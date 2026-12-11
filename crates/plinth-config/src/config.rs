@@ -158,6 +158,9 @@ pub struct Config {
     pub compact_folders: Option<bool>,
     /// 在文件树中单击文件时是否在预览标签中打开；未设置时为否。
     pub preview_on_click: Option<bool>,
+    /// 写作界面里在文件树中单击文件时是否替换当前标签（当前标签有未保存的修改时除外）；
+    /// 未设置时替换。为否时每个文件新开一个标签。
+    pub replace_tab_on_click: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否启用终端模块（编辑区下方的终端面板），默认为否。
@@ -801,6 +804,7 @@ impl Config {
         bool_field!("confirmDragAndDrop", confirm_drag_and_drop),
         bool_field!("compactFolders", compact_folders),
         bool_field!("previewOnClick", preview_on_click),
+        bool_field!("replaceTabOnClick", replace_tab_on_click),
     ];
 
     /// `markdown` 一节。

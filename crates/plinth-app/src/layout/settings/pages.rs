@@ -215,6 +215,7 @@ impl SettingsPage {
                             Setting::OpenFolder,
                             Setting::DropFolder,
                             Setting::PreviewOnClick,
+                            Setting::ReplaceTabOnClick,
                         ],
                     ),
                     group(

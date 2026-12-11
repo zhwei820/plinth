@@ -560,6 +560,7 @@ impl App {
             }
             OpenSelected => self.open_selected(false),
             PreviewSelected => self.open_selected(true),
+            CollapseFolders => self.run_tree_tool(crate::layout::TreeTool::CollapseAll),
 
             ToggleSidebar => self.toggle_sidebar(),
             FocusSidebar => self.focus_sidebar(),

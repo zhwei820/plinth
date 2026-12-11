@@ -66,6 +66,10 @@ vte = { version = "0.15", default-features = false, features = ["std"] }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
+# 加密文件（`.c.md`）：与 Yank Note 相同的 AES-128-CBC，密钥取自密码的 MD5，内容存 base64。
+aes = "0.8"
+md-5 = "0.10"
+base64ct = { version = "1", features = ["alloc"] }
 chardetng = "0.1"
 # 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
 # （BMP、ICO 自己解，SVG 用 swash 里的 zeno 画）。

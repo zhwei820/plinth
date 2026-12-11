@@ -937,6 +937,7 @@ impl App {
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
+            Setting::ReplaceTabOnClick => self.replace_tab_on_click(),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
@@ -1033,6 +1034,7 @@ impl App {
             }
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
+            Setting::ReplaceTabOnClick => self.config.replace_tab_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownPreserveLineBreaks => {
                 self.config.markdown_preserve_line_breaks = Some(on);

@@ -658,8 +658,9 @@ impl App {
     pub(in crate::app) fn open_tree_selection(&mut self) {
         let selection = self.editor.workspace.as_ref().map(|w| w.selection());
         let files = self.tree_selected_files();
+        // 各开新标签：照单击那样打开会一个替换一个，最后只剩一个。
         for path in &files {
-            self.open_path(path);
+            self.open_file_with(path, false, true);
         }
         if files.is_empty() {
             return;

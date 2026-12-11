@@ -286,6 +286,12 @@ fn narrow_sidebar_folds_tools_into_more() {
     let ws = app.editor.workspace.as_ref().unwrap();
     assert!(ws.rows().iter().all(|e| !e.expanded));
 
+    // 命令面板里的「折叠文件树中的全部目录」也一样。
+    app.editor.workspace.as_mut().unwrap().toggle(src);
+    app.run_action(crate::keymap::Action::CollapseFolders);
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(ws.rows().iter().all(|e| !e.expanded));
+
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

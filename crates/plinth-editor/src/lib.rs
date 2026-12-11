@@ -10,6 +10,7 @@
 
 pub mod background;
 pub mod backup;
+pub mod crypt;
 pub mod diff_view;
 mod document;
 mod navigation;
@@ -66,7 +67,8 @@ pub use document::large::LargeText;
 pub use document::progress::ReadProgress;
 pub use document::{
     COPY_LIMIT, DiskChange, Document, EDIT_LIMIT, OpenError, PictureState, PreviewKind,
-    PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary, size_text,
+    Lock, PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary,
+    size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use navigation::{keypath, symbols};

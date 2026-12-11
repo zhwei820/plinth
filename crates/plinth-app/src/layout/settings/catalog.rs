@@ -349,6 +349,8 @@ pub enum Setting {
     CompactFolders,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
     PreviewOnClick,
+    /// 写作界面里在文件树中单击文件时替换当前标签。
+    ReplaceTabOnClick,
     /// macOS 上将 Plinth 设为 `.md` / `.markdown` 的系统默认打开方式。
     DefaultMarkdownApp,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。

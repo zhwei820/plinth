@@ -236,6 +236,7 @@ pub enum Action {
     OpenSelected,
     PreviewSelected,
     FindInFolder,
+    CollapseFolders,
 
     ToggleSidebar,
     FocusSidebar,
@@ -537,6 +538,7 @@ impl Action {
             OpenSelected => t!("cmd-open-selected"),
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
+            CollapseFolders => t!("cmd-collapse-folders"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
@@ -749,7 +751,8 @@ impl Action {
             | DeleteFilePermanently
             | OpenSelected
             | PreviewSelected
-            | FindInFolder => Group::Tree,
+            | FindInFolder
+            | CollapseFolders => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles
@@ -1235,6 +1238,7 @@ pub const ACTIONS: &[Action] = {
         OpenSelected,
         PreviewSelected,
         FindInFolder,
+        CollapseFolders,
         ToggleSidebar,
         FocusSidebar,
         ShowFiles,

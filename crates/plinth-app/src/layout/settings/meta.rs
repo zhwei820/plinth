@@ -84,6 +84,7 @@ impl Setting {
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
+            Setting::ReplaceTabOnClick => t!("settings-replace-tab-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
@@ -167,6 +168,7 @@ impl Setting {
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
+            Setting::ReplaceTabOnClick => Some(t!("settings-replace-tab-on-click-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
@@ -236,6 +238,7 @@ impl Setting {
             | Setting::RestoreFolder
             | Setting::CompactFolders
             | Setting::PreviewOnClick
+            | Setting::ReplaceTabOnClick
             | Setting::StickyScroll
             | Setting::WordWrap
             | Setting::WholeLines

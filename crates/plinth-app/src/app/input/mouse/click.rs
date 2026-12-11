@@ -132,6 +132,24 @@ impl App {
             return;
         }
 
+        // 中键点文件树里的文件：在新标签中打开。单击会替换当前标签，`⌘` 单击用于多选。
+        if button == MouseButton::Middle
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+            && let Target::Tree(Some(row)) = self.target_at(x, y)
+            && let Some(path) = self
+                .editor
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.rows().get(row))
+                .filter(|e| e.kind != plinth_editor::EntryKind::Dir)
+                .map(|e| e.path.clone())
+        {
+            self.open_file_with(&path, false, true);
+            self.focus = Focus::Tree;
+            return;
+        }
+
         if button == MouseButton::Middle {
             // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
             // 因此用 `get` 取文档。
