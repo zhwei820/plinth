@@ -207,3 +207,37 @@ fn settings_sync_controls_and_conflict_policy_persist() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sync_now_commits_local_git_repository_and_reports_result() {
+    let dir = temp_dir("git-local");
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet", "-b", "main"]);
+    git(&["config", "user.name", "Plinth Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&["config", "core.hooksPath", ".git/no-hooks"]);
+    std::fs::write(dir.join("note.md"), "hello\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.sync_active_workspace();
+    assert!(!app.git_sync_running());
+    let shown = app
+        .status
+        .message
+        .clone()
+        .or_else(|| app.notice.text.clone())
+        .unwrap_or_default();
+    assert_eq!(shown, plinth_i18n::t!("sync-git-committed-local"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
