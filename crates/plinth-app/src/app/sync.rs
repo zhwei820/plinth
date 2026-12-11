@@ -45,11 +45,27 @@ pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 type GitSyncResult = Result<git::Outcome, git::Failure>;
 
+/// 最近一次手动同步的状态，显示在状态栏的同步按钮上。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum SyncStatus {
+    #[default]
+    Idle,
+    Running,
+    /// 成功完成，本地时间的时、分。
+    Done(i32, i32),
+    /// 失败，面向用户的原因。
+    Failed(String),
+}
+
 /// 在后台进行的 Git 同步：同一窗口同一时刻只进行一次。
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct GitSyncJob {
     running: bool,
     results: (mpsc::Sender<GitSyncResult>, mpsc::Receiver<GitSyncResult>),
+    /// `status` 所属的工作区根目录：切换工作区后不沿用上一个工作区的状态。
+    status_root: Option<PathBuf>,
+    status: SyncStatus,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,11 +74,44 @@ impl Default for GitSyncJob {
         Self {
             running: false,
             results: mpsc::channel(),
+            status_root: None,
+            status: SyncStatus::Idle,
         }
     }
 }
 
 impl App {
+    /// 当前工作区能否手动同步（绑定了同步通道，或根目录是 Git 仓库），以及最近一次同步的状态。
+    ///
+    /// 不能同步时为 `None`，状态栏不显示同步按钮。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn sync_status(&self) -> Option<SyncStatus> {
+        let root = self.editor.root()?;
+        let available = self.sync_profiles.for_folder(root).is_some() || git::is_git_repo(root);
+        if !available {
+            return None;
+        }
+        let same = self.git_sync.status_root.as_deref() == Some(root);
+        Some(if same {
+            self.git_sync.status.clone()
+        } else {
+            SyncStatus::Idle
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_sync_status(&mut self, root: Option<PathBuf>, status: SyncStatus) {
+        self.git_sync.status_root = root;
+        self.git_sync.status = status;
+        self.request_redraw();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_succeeded(&mut self, root: Option<PathBuf>) {
+        let (_, _, _, hour, minute, _) = crate::system::local_time();
+        self.set_sync_status(root, SyncStatus::Done(hour, minute));
+    }
+
     /// 打开或生成 `<config_dir>/sync-profiles.json` 供用户配置 S3 / `WebDAV` / GitHub 同步绑定。
     pub(crate) fn open_sync_profiles_file(&mut self) {
         #[cfg(target_arch = "wasm32")]
@@ -174,9 +223,11 @@ impl App {
                             let _ = self.sync_profiles.save_to(&path);
                         }
                         self.report_sync_summary(&summary);
+                        self.sync_succeeded(Some(root));
                         self.after_workspace_sync();
                     }
                     Err(error) => {
+                        self.set_sync_status(Some(root), SyncStatus::Failed(error.clone()));
                         self.notify(NoticeKind::Error, t!("sync-failed", error = error));
                     }
                 }
@@ -199,6 +250,7 @@ impl App {
             return;
         }
         self.git_sync.running = true;
+        self.set_sync_status(Some(root.clone()), SyncStatus::Running);
         let sender = self.git_sync.results.0.clone();
         self.spawn_blocking_then(UserEvent::GitSynced, move || {
             let _ = sender.send(git::sync_git_repo(&root));
@@ -215,12 +267,17 @@ impl App {
     pub(in crate::app) fn poll_git_sync(&mut self) {
         while let Ok(result) = self.git_sync.results.1.try_recv() {
             self.git_sync.running = false;
+            let root = self.git_sync.status_root.take();
             match result {
-                Ok(outcome) => self.flash(outcome.message()),
-                Err(failure) => self.notify(
-                    NoticeKind::Error,
-                    t!("sync-failed", error = failure.message()),
-                ),
+                Ok(outcome) => {
+                    self.sync_succeeded(root);
+                    self.flash(outcome.message());
+                }
+                Err(failure) => {
+                    let error = failure.message();
+                    self.set_sync_status(root, SyncStatus::Failed(error.clone()));
+                    self.notify(NoticeKind::Error, t!("sync-failed", error = error));
+                }
             }
             self.after_workspace_sync();
         }

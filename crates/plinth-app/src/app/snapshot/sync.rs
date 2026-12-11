@@ -9,7 +9,7 @@ use web_time::{Duration, SystemTime};
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::sync::validate_sync_binding;
+use crate::app::sync::{SyncStatus, validate_sync_binding};
 use crate::layout::{Setting, SettingsPage};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -229,8 +229,10 @@ fn sync_now_commits_local_git_repository_and_reports_result() {
     std::fs::write(dir.join("note.md"), "hello\n").unwrap();
 
     let mut app = app_with(&dir, false);
+    assert_eq!(app.sync_status(), Some(SyncStatus::Idle));
     app.sync_active_workspace();
     assert!(!app.git_sync_running());
+    assert!(matches!(app.sync_status(), Some(SyncStatus::Done(..))));
     let shown = app
         .status
         .message
@@ -239,5 +241,44 @@ fn sync_now_commits_local_git_repository_and_reports_result() {
         .unwrap_or_default();
     assert_eq!(shown, plinth_i18n::t!("sync-git-committed-local"));
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_button_is_hidden_without_a_sync_target_and_shows_failures() {
+    let plain = temp_dir("no-target");
+    assert_eq!(app_with(&plain, false).sync_status(), None);
+
+    // 停在分离的 HEAD 上：同步失败，按钮显示失败，原因在悬停提示里。
+    let dir = temp_dir("git-detached");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet", "-b", "main"]);
+    git(&["config", "user.name", "Plinth Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&["config", "core.hooksPath", ".git/no-hooks"]);
+    std::fs::write(dir.join("note.md"), "hello\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "init"]);
+    git(&["checkout", "--quiet", "--detach"]);
+
+    let mut app = app_with(&dir, false);
+    app.open_status_menu(StatusItem::Sync);
+    assert_eq!(
+        app.sync_status(),
+        Some(SyncStatus::Failed(
+            plinth_i18n::t!("sync-git-detached").to_owned()
+        ))
+    );
+
+    let _ = std::fs::remove_dir_all(&plain);
     let _ = std::fs::remove_dir_all(&dir);
 }

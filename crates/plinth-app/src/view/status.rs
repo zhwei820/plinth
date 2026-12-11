@@ -364,6 +364,42 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
 }
 
 /// 格式化字数（有选区时包含选中字数）。
+/// 同步按钮上的文字；当前工作区不能同步时为 `None`。
+fn sync_label(app: &App) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = app;
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::app::sync::SyncStatus;
+        Some(match app.sync_status()? {
+            SyncStatus::Idle => t!("workspace-status-sync").to_owned(),
+            SyncStatus::Running => t!("workspace-status-syncing").to_owned(),
+            SyncStatus::Done(hour, minute) => t!(
+                "workspace-status-synced",
+                time = format!("{hour:02}:{minute:02}")
+            ),
+            SyncStatus::Failed(_) => t!("workspace-status-sync-failed").to_owned(),
+        })
+    }
+}
+
+/// 同步按钮的悬停提示：失败时是失败原因，否则是点了会做什么。
+pub(in crate::view) fn sync_tooltip(app: &App) -> String {
+    #[cfg(target_arch = "wasm32")]
+    let _ = app;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(crate::app::sync::SyncStatus::Failed(error)) = app.sync_status() {
+        return t!("sync-failed", error = error);
+    }
+    crate::layout::with_key(
+        t!("cmd-sync-workspace"),
+        Some(crate::keymap::Action::SyncWorkspace),
+    )
+}
+
 fn word_count_label(total: usize, selected: usize) -> String {
     match selected {
         0 => t!("workspace-status-words", count = total),
@@ -619,6 +655,23 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         icons::status_lock(frame, center, !locked, color, bar);
         status_hits.push((pill, item));
     }
+
+    let mut items = Vec::new();
+    if let Some(label) = sync_label(app) {
+        items.push((StatusKey::Sync, label, Some(StatusItem::Sync)));
+    }
+    draw_group(
+        frame,
+        app,
+        &mut motion,
+        animate,
+        &[StatusKey::Sync],
+        items,
+        1.0,
+        bar,
+        &mut right,
+        &mut status_hits,
+    );
 
     // 后台检查更新找到了新版本：在右侧控件组左边放一个更新按钮（见 [`update_button`]）。
     let mut items = Vec::new();

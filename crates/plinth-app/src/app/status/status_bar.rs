@@ -29,6 +29,8 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 工作区同步按钮：点了立即同步，文字是最近一次同步的状态。
+    Sync,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -50,6 +52,9 @@ impl App {
         if item == StatusItem::Settings {
             return self.open_settings();
         }
+        if item == StatusItem::Sync {
+            return self.sync_active_workspace();
+        }
         if item == StatusItem::Update {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
@@ -67,7 +72,7 @@ impl App {
             (StatusItem::Encoding, Some(id)) => MenuTarget::Encoding(id),
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
-            (StatusItem::Settings | StatusItem::Update, _) => return,
+            (StatusItem::Settings | StatusItem::Update | StatusItem::Sync, _) => return,
         };
         self.open_button_menu(
             MenuButton::Status(item),

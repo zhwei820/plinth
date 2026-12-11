@@ -493,7 +493,12 @@ impl Hover {
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide,
                 )
-                | Hover::Status(StatusItem::Settings | StatusItem::ReadOnly | StatusItem::Update)
+                | Hover::Status(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Update
+                        | StatusItem::Sync,
+                )
                 | Hover::TreeMore
                 | Hover::CloudBadge(_)
                 | Hover::AppMenuButton
