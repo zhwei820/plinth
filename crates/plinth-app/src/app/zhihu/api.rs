@@ -15,7 +15,7 @@ const ZHUANLAN: &str = "https://zhuanlan.zhihu.com";
 pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /// 回答、文章或问题。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Kind {
     Answer,
     Article,
@@ -42,7 +42,7 @@ impl Kind {
 }
 
 /// 一个知乎标签显示的内容。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Target {
     Recommend,
     Search(String),
@@ -84,14 +84,14 @@ impl Target {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Author {
     pub name: String,
     pub headline: String,
 }
 
 /// 回答、文章或问题；列表项与详情共用。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Item {
     pub kind: Kind,
     pub id: String,
@@ -239,7 +239,7 @@ pub(crate) struct Comments {
     pub next: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Question {
     pub id: String,
     pub title: String,
@@ -250,7 +250,7 @@ pub(crate) struct Question {
 }
 
 /// 取回的一页内容。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Page {
     /// 首页推荐。
     Recommend {

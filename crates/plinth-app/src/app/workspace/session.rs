@@ -377,6 +377,8 @@ impl App {
             }
         });
         self.remember_session();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.save_zhihu_session();
     }
 
     /// 记录当前目录的现场。

@@ -481,3 +481,41 @@ fn zhihu_pages_look() {
         crate::app::snapshot::shoot(&mut app, name);
     }
 }
+
+#[test]
+fn tabs_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-cache-{}", std::process::id()));
+    let path = dir.join("session.json");
+    let mut app = crate::app::snapshot::blank_app(false);
+    let page = sample_list();
+    let mut view = page::View::default();
+    view.expanded.insert("answer/101".into());
+    let text = page::render(&page, &view);
+    let index = app
+        .editor
+        .open_reading("知乎推荐", plinth_editor::Reading::Ready(text.into()));
+    let id = app.editor.documents[index].id;
+    app.zhihu.tabs.insert(
+        id,
+        super::Tab {
+            target: Target::Recommend,
+            page: Some(page.clone()),
+            at: Some("https://x/2".into()),
+            view,
+            prefetch: None,
+        },
+    );
+    app.preview.markdown.preset_scroll(id, 300.0);
+    app.write_zhihu_cache(&path);
+
+    let mut next = crate::app::snapshot::blank_app(false);
+    next.read_zhihu_cache(&path);
+    let doc = next.editor.documents.last().unwrap();
+    assert_eq!(doc.title.as_deref(), Some("知乎推荐"));
+    let tab = &next.zhihu.tabs[&doc.id];
+    assert_eq!(tab.page.as_ref(), Some(&page));
+    assert_eq!(tab.at.as_deref(), Some("https://x/2"));
+    assert!(tab.view.expanded.contains("answer/101"));
+    assert_eq!(next.preview.markdown.scroll_of(doc.id), Some(300.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

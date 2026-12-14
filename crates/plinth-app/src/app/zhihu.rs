@@ -88,6 +88,27 @@ pub(crate) struct Zhihu {
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     /// 最近关掉的、取回过内容的知乎标签；留空回车再打开知乎时原样恢复。
     closed: Option<Closed>,
+    /// 本窗口打开过知乎：退出时才写缓存，免得没开过知乎的窗口把别的窗口留下的缓存清掉。
+    touched: bool,
+}
+
+/// 退出时写下、启动时读回的知乎标签缓存（`~/.config/zhihu/session.json`）。
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Cached {
+    /// 打开着的知乎标签，按标签栏中的顺序。
+    tabs: Vec<CachedTab>,
+    /// 最近关掉的知乎标签。
+    closed: Option<CachedTab>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedTab {
+    target: Target,
+    page: Page,
+    at: Option<String>,
+    title: String,
+    scroll: f32,
+    expanded: Vec<String>,
 }
 
 /// 关掉的知乎标签：内容、标签标题和滚动位置。
@@ -106,6 +127,7 @@ impl Default for Zhihu {
             saved: mpsc::channel(),
             done: mpsc::channel(),
             closed: None,
+            touched: false,
         }
     }
 }
@@ -157,6 +179,7 @@ impl App {
 
     /// 在新的阅读标签中恢复关掉的知乎标签：内容、展开和评论、滚动位置都照旧，不重新取回。
     fn restore_zhihu(&mut self, closed: Closed) {
+        self.zhihu.touched = true;
         let Closed {
             mut tab,
             title,
@@ -173,8 +196,8 @@ impl App {
             }
         }
         let text = page::render(page, &tab.view);
-        // 还在取的下一页按旧标签送回，会被丢掉：重新取。
-        let refetch = tab.prefetch.as_ref().is_some_and(|p| p.page.is_none());
+        // 还在取的下一页按旧标签送回，会被丢掉；从缓存恢复的没有取过：都重新取。
+        let refetch = tab.prefetch.as_ref().is_none_or(|p| p.page.is_none());
         if refetch {
             tab.prefetch = None;
         }
@@ -192,6 +215,7 @@ impl App {
 
     /// 在新的阅读标签中打开 `target`，在后台取回内容。
     fn open_zhihu(&mut self, target: Target) {
+        self.zhihu.touched = true;
         let documents = &self.editor.documents;
         self.zhihu
             .tabs
@@ -526,6 +550,84 @@ impl App {
         self.rerender_zhihu(doc);
     }
 
+    /// 退出前把知乎标签（内容、翻到的页、展开的全文、滚动位置）和最近关掉的那个写进缓存，
+    /// 下次启动时由 [`App::restore_zhihu_session`] 原样打开，不重新取回。
+    pub(in crate::app) fn save_zhihu_session(&mut self) {
+        if !self.zhihu.touched {
+            return;
+        }
+        if let Some(path) = session_file() {
+            self.write_zhihu_cache(&path);
+        }
+    }
+
+    fn write_zhihu_cache(&self, path: &Path) {
+        let saved_tab = |tab: &Tab, title: String, scroll: f32| {
+            Some(CachedTab {
+                target: tab.target.clone(),
+                page: tab.page.clone()?,
+                at: tab.at.clone(),
+                title,
+                scroll,
+                expanded: tab.view.expanded.iter().cloned().collect(),
+            })
+        };
+        let mut saved = Cached::default();
+        for doc in &self.editor.documents {
+            let Some(tab) = self.zhihu.tabs.get(&doc.id) else {
+                continue;
+            };
+            let title = doc.title.clone().unwrap_or_default();
+            let scroll = self.preview.markdown.scroll_of(doc.id).unwrap_or(0.0);
+            saved.tabs.extend(saved_tab(tab, title, scroll));
+        }
+        saved.closed =
+            (self.zhihu.closed.as_ref()).and_then(|c| saved_tab(&c.tab, c.title.clone(), c.scroll));
+        let written = serde_json::to_vec(&saved)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                if let Some(dir) = path.parent() {
+                    plinth_backend::fs::create_dir_all(dir)?;
+                }
+                plinth_backend::fs::write(path, bytes)
+            });
+        if let Err(error) = written {
+            eprintln!("plinth: zhihu: failed to save {}: {error}", path.display());
+        }
+    }
+
+    /// 启动时打开上次退出时的知乎标签（见 [`App::save_zhihu_session`]），不切换当前标签。
+    pub(crate) fn restore_zhihu_session(&mut self) {
+        if let Some(path) = session_file() {
+            self.read_zhihu_cache(&path);
+        }
+    }
+
+    fn read_zhihu_cache(&mut self, path: &Path) {
+        let Ok(bytes) = plinth_backend::fs::read(path) else {
+            return;
+        };
+        let saved: Cached = match serde_json::from_slice(&bytes) {
+            Ok(saved) => saved,
+            Err(error) => {
+                eprintln!(
+                    "plinth: zhihu: ignoring unreadable {}: {error}",
+                    path.display()
+                );
+                return;
+            }
+        };
+        let active = self.editor.active().map(|d| d.id);
+        for saved_tab in saved.tabs {
+            self.restore_zhihu(closed_from(saved_tab));
+        }
+        if let Some(index) = active.and_then(|id| self.editor.index_of(id)) {
+            self.activate_tab(index);
+        }
+        self.zhihu.closed = saved.closed.map(closed_from);
+        self.zhihu.touched = true;
+    }
+
     /// 当前标签是不是知乎标签。
     fn active_zhihu(&self) -> Option<DocumentId> {
         let id = self.editor.active()?.id;
@@ -717,6 +819,31 @@ impl App {
                 &api::download,
             ));
         });
+    }
+}
+
+/// 知乎标签缓存的位置，和 Cookie 放在一起；测试中不读写用户目录。
+fn session_file() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    Some(api::cookie_file()?.with_file_name("session.json"))
+}
+
+fn closed_from(saved: CachedTab) -> Closed {
+    Closed {
+        tab: Tab {
+            target: saved.target,
+            page: Some(saved.page),
+            at: saved.at,
+            view: page::View {
+                expanded: saved.expanded.into_iter().collect(),
+                ..Default::default()
+            },
+            prefetch: None,
+        },
+        title: saved.title,
+        scroll: saved.scroll,
     }
 }
 

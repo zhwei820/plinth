@@ -231,6 +231,8 @@ pub fn run() {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
         app.adopt_restored(restored);
+        #[cfg(not(target_arch = "wasm32"))]
+        app.restore_zhihu_session();
         // 测量时没有状态文件，不记录版本。
         if app.store.state_path.is_some() {
             app.note_version();
