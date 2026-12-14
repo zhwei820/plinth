@@ -80,7 +80,7 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
                 out.push_str(&format!("## {}\n\n", inline(&author_name(answer))));
                 out.push_str(&html_to_markdown(answer.content.as_deref().unwrap_or("")));
                 out.push_str("\n\n");
-                out.push_str(&actions(answer, view, false));
+                out.push_str(&actions(answer, view, None));
             }
         }
         Page::Single(item) => {
@@ -105,7 +105,7 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
             out.push_str("---\n\n");
             out.push_str(&html_to_markdown(item.content.as_deref().unwrap_or("")));
             out.push_str("\n\n");
-            out.push_str(&actions(item, view, false));
+            out.push_str(&actions(item, view, None));
         }
     }
     if page.next().is_some() {
@@ -161,17 +161,13 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
                 body.push_str(html_to_markdown(content).trim());
                 body.push_str("\n\n");
             }
-            Some(_) => body.push_str(&format!(
-                "{} [{}]({SCHEME}expand/{key})\n\n",
-                inline(&excerpt(&item.excerpt)),
-                t!("zhihu-expand")
-            )),
-            None if !item.excerpt.is_empty() => {
+            _ if !item.excerpt.is_empty() => {
                 body.push_str(&format!("{}\n\n", inline(&excerpt(&item.excerpt))));
             }
-            None => {}
+            _ => {}
         }
-        body.push_str(&actions(item, view, expanded));
+        let toggle = item.content.is_some().then_some(expanded);
+        body.push_str(&actions(item, view, toggle));
         for line in body.lines() {
             if !line.is_empty() {
                 out.push_str("  ");
@@ -183,13 +179,15 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
     }
 }
 
-/// 一篇内容下的操作：赞同、反对（只有回答能投）、评论、日期、收藏，`fold` 时带「收起」；
-/// 打开了评论时接着是评论。
-fn actions(item: &Item, view: &View, fold: bool) -> String {
+/// 一篇内容下的操作：`toggle` 为列表项能否展开（`Some(是否已展开)`）时最左边是「展开全文」
+/// 或「收起」，接着是赞同、反对（只有回答能投）、评论、日期、收藏；打开了评论时接着是评论。
+fn actions(item: &Item, view: &View, toggle: Option<bool>) -> String {
     let key = key(item.kind, &item.id);
     let mut parts = Vec::new();
-    if fold {
-        parts.push(format!("[{}]({SCHEME}fold/{key})", t!("zhihu-collapse")));
+    match toggle {
+        Some(true) => parts.push(format!("[{}]({SCHEME}fold/{key})", t!("zhihu-collapse"))),
+        Some(false) => parts.push(format!("[{}]({SCHEME}expand/{key})", t!("zhihu-expand"))),
+        None => {}
     }
     let voteup = item.voteup.to_string();
     if item.kind == Kind::Answer {

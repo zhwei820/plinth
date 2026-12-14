@@ -217,7 +217,7 @@ fn list_items_expand_in_place() {
     let page = api::recommend_page(&data);
     let folded = page::render(&page, &Default::default());
     assert!(
-        folded.contains("摘要 [展开全文 ▾](plinth-zhihu:expand/answer/1)"),
+        folded.contains("  摘要\n\n  [展开全文 ▾](plinth-zhihu:expand/answer/1) · "),
         "{folded}"
     );
     assert!(!folded.contains("第二段"), "{folded}");
