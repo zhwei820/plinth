@@ -172,7 +172,6 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
             None => {}
         }
         body.push_str(&actions(item, view, expanded));
-        out.push('\n');
         for line in body.lines() {
             if !line.is_empty() {
                 out.push_str("  ");
@@ -194,20 +193,19 @@ fn actions(item: &Item, view: &View, fold: bool) -> String {
     }
     let voteup = item.voteup.to_string();
     if item.kind == Kind::Answer {
-        // 再点一次已投的那一项是取消。
-        let (up, down) = match item.voting {
-            1 => (t!("zhihu-voted-up", count = voteup.as_str()), 0),
-            -1 => (t!("zhihu-vote-up", count = voteup.as_str()), 0),
-            _ => (t!("zhihu-vote-up", count = voteup.as_str()), -1),
-        };
-        let up_to = if item.voting == 1 { 0 } else { 1 };
-        parts.push(format!("[{up}]({SCHEME}vote/{key}/{up_to})"));
-        let down_label = if item.voting == -1 {
-            t!("zhihu-voted-down")
+        // 再点一次已投的那一项是取消（0）。
+        let (up, up_to) = if item.voting == 1 {
+            (t!("zhihu-voted-up", count = voteup.as_str()), 0)
         } else {
-            t!("zhihu-vote-down")
+            (t!("zhihu-vote-up", count = voteup.as_str()), 1)
         };
-        parts.push(format!("[{down_label}]({SCHEME}vote/{key}/{down})"));
+        let (down, down_to) = if item.voting == -1 {
+            (t!("zhihu-voted-down"), 0)
+        } else {
+            (t!("zhihu-vote-down"), -1)
+        };
+        parts.push(format!("[{up}]({SCHEME}vote/{key}/{up_to})"));
+        parts.push(format!("[{down}]({SCHEME}vote/{key}/{down_to})"));
     } else {
         parts.push(t!("zhihu-voteup", count = voteup.as_str()));
     }
