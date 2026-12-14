@@ -1,13 +1,32 @@
 //! 把取回的知乎内容排成阅读标签显示的 Markdown，以及收藏到本地的笔记。
 
+use std::collections::{HashMap, HashSet};
+
 use plinth_i18n::t;
 use plinth_preview::markdown::convert::destination;
 
-use super::api::{Item, Kind, Page, Target};
+use super::api::{Comment, Comments, Item, Kind, Page, Target};
 
-/// 页面内操作链接的前缀：`plinth-zhihu:next`、`plinth-zhihu:reload`、
-/// `plinth-zhihu:save/<kind>/<id>`。
+/// 页面内操作链接的前缀，后接操作：`next`、`reload`；对一篇内容（`<key>` 见 [`key`]）的
+/// `save/<key>`、`expand/<key>`、`fold/<key>`、`vote/<key>/<投票>`、`comments/<key>`（展开、收起
+/// 评论）、`more-comments/<key>`、`comment/<key>`、`comment/<key>/<评论 id>`（写评论、回复）。
 pub(crate) const SCHEME: &str = "plinth-zhihu:";
+
+/// 页面上随操作变化的部分：展开了全文、打开了评论的条目（键见 [`key`]）。
+#[derive(Debug, Default)]
+pub(crate) struct View {
+    pub expanded: HashSet<String>,
+    pub comments: HashMap<String, CommentsView>,
+}
+
+/// 一篇内容下打开的评论。
+#[derive(Debug, Default)]
+pub(crate) struct CommentsView {
+    pub comments: Comments,
+    /// 正在取回（第一页或下一页）。
+    pub loading: bool,
+    pub error: Option<String>,
+}
 
 /// 标签标题。
 pub(crate) fn title(page: &Page) -> String {
@@ -20,19 +39,19 @@ pub(crate) fn title(page: &Page) -> String {
 }
 
 /// 阅读标签中的 Markdown。
-pub(crate) fn render(page: &Page) -> String {
+pub(crate) fn render(page: &Page, view: &View) -> String {
     let mut out = String::new();
     match page {
         Page::Recommend { items, .. } => {
             out.push_str(&format!("# {}\n\n", t!("zhihu-recommend-title")));
-            push_list(&mut out, items);
+            push_list(&mut out, items, view);
         }
         Page::Search { query, items, .. } => {
             out.push_str(&format!(
                 "# {}\n\n",
                 inline(&t!("zhihu-search-title", query = query.as_str()))
             ));
-            push_list(&mut out, items);
+            push_list(&mut out, items, view);
         }
         Page::Question {
             question, answers, ..
@@ -59,9 +78,9 @@ pub(crate) fn render(page: &Page) -> String {
             for answer in answers {
                 out.push_str("---\n\n");
                 out.push_str(&format!("## {}\n\n", inline(&author_name(answer))));
-                out.push_str(&meta_line(answer, true));
                 out.push_str(&html_to_markdown(answer.content.as_deref().unwrap_or("")));
                 out.push_str("\n\n");
+                out.push_str(&actions(answer, view, false));
             }
         }
         Page::Single(item) => {
@@ -73,7 +92,9 @@ pub(crate) fn render(page: &Page) -> String {
                 out.push_str(&format!(" · {}", inline(&one_line(headline))));
             }
             out.push_str("\n\n");
-            out.push_str(&meta_line(item, true));
+            if item.created > 0 {
+                out.push_str(&format!("{}\n\n", date(item.created)));
+            }
             if let (Kind::Answer, Some(q)) = (item.kind, &item.question_id) {
                 out.push_str(&format!(
                     "[{}]({})\n\n",
@@ -84,6 +105,7 @@ pub(crate) fn render(page: &Page) -> String {
             out.push_str("---\n\n");
             out.push_str(&html_to_markdown(item.content.as_deref().unwrap_or("")));
             out.push_str("\n\n");
+            out.push_str(&actions(item, view, false));
         }
     }
     if page.next().is_some() {
@@ -95,8 +117,28 @@ pub(crate) fn render(page: &Page) -> String {
     out
 }
 
+/// 一篇内容的键：`<kind>/<id>`，用在操作链接和 [`View`] 中。
+pub(crate) fn key(kind: Kind, id: &str) -> String {
+    format!("{}/{id}", kind.name())
+}
+
+/// 从 [`key`] 读回类型和 id。
+pub(crate) fn parse_key(key: &str) -> Option<(Kind, &str)> {
+    let (kind, id) = key.split_once('/')?;
+    let kind = match kind {
+        "answer" => Kind::Answer,
+        "article" => Kind::Article,
+        "question" => Kind::Question,
+        _ => return None,
+    };
+    (!id.is_empty() && !id.contains('/')).then_some((kind, id))
+}
+
 /// 回答、文章的列表（推荐、搜索结果）；空时说明没有内容。
-fn push_list(out: &mut String, items: &[Item]) {
+///
+/// 带正文的条目在摘要后有「展开全文」，展开后在原处显示全文（列表项内缩进两格）。每项下面是
+/// 赞同、评论等操作，打开的评论接在后面。
+fn push_list(out: &mut String, items: &[Item], view: &View) {
     if items.is_empty() {
         out.push_str(&format!("{}\n\n", t!("zhihu-empty")));
     }
@@ -110,17 +152,153 @@ fn push_list(out: &mut String, items: &[Item]) {
         if let Some(author) = &item.author {
             out.push_str(&format!(" · {}", inline(&author.name)));
         }
-        if item.voteup > 0 {
+        out.push('\n');
+        let key = key(item.kind, &item.id);
+        let expanded = item.content.is_some() && view.expanded.contains(&key);
+        let mut body = String::new();
+        match &item.content {
+            Some(content) if expanded => {
+                body.push_str(html_to_markdown(content).trim());
+                body.push_str("\n\n");
+            }
+            Some(_) => body.push_str(&format!(
+                "{} [{}]({SCHEME}expand/{key})\n\n",
+                inline(&excerpt(&item.excerpt)),
+                t!("zhihu-expand")
+            )),
+            None if !item.excerpt.is_empty() => {
+                body.push_str(&format!("{}\n\n", inline(&excerpt(&item.excerpt))));
+            }
+            None => {}
+        }
+        body.push_str(&actions(item, view, expanded));
+        out.push('\n');
+        for line in body.lines() {
+            if !line.is_empty() {
+                out.push_str("  ");
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+}
+
+/// 一篇内容下的操作：赞同、反对（只有回答能投）、评论、日期、收藏，`fold` 时带「收起」；
+/// 打开了评论时接着是评论。
+fn actions(item: &Item, view: &View, fold: bool) -> String {
+    let key = key(item.kind, &item.id);
+    let mut parts = Vec::new();
+    if fold {
+        parts.push(format!("[{}]({SCHEME}fold/{key})", t!("zhihu-collapse")));
+    }
+    let voteup = item.voteup.to_string();
+    if item.kind == Kind::Answer {
+        // 再点一次已投的那一项是取消。
+        let (up, down) = match item.voting {
+            1 => (t!("zhihu-voted-up", count = voteup.as_str()), 0),
+            -1 => (t!("zhihu-vote-up", count = voteup.as_str()), 0),
+            _ => (t!("zhihu-vote-up", count = voteup.as_str()), -1),
+        };
+        let up_to = if item.voting == 1 { 0 } else { 1 };
+        parts.push(format!("[{up}]({SCHEME}vote/{key}/{up_to})"));
+        let down_label = if item.voting == -1 {
+            t!("zhihu-voted-down")
+        } else {
+            t!("zhihu-vote-down")
+        };
+        parts.push(format!("[{down_label}]({SCHEME}vote/{key}/{down})"));
+    } else {
+        parts.push(t!("zhihu-voteup", count = voteup.as_str()));
+    }
+    let open = view.comments.get(&key);
+    let label = match (open, item.comments) {
+        (Some(_), _) => t!("zhihu-comments-fold").to_owned(),
+        (None, 0) => t!("zhihu-comment-add").to_owned(),
+        (None, n) => t!("zhihu-comments", count = n.to_string()),
+    };
+    parts.push(format!("[{label}]({SCHEME}comments/{key})"));
+    if item.created > 0 {
+        parts.push(date(item.created));
+    }
+    if item.content.is_some() {
+        parts.push(format!("[{}]({SCHEME}save/{key})", t!("zhihu-save")));
+    }
+    let mut out = format!("{}\n\n", parts.join(" · "));
+    if let Some(open) = open {
+        out.push_str(&comments_block(&key, open));
+    }
+    out
+}
+
+/// 打开的评论：标题行带「写评论」，每条带「回复」，楼中楼缩进一层，后面是「更多评论」。
+fn comments_block(key: &str, view: &CommentsView) -> String {
+    let c = &view.comments;
+    let mut out = format!(
+        "**{}** · [{}]({SCHEME}comment/{key})\n\n",
+        t!("zhihu-comments", count = c.total.to_string()),
+        t!("zhihu-comment-write")
+    );
+    for comment in &c.items {
+        push_comment(&mut out, key, comment, "");
+        for reply in &comment.replies {
+            push_comment(&mut out, key, reply, "  ");
+        }
+        if comment.reply_count > comment.replies.len() as i64 {
             out.push_str(&format!(
-                " · {}",
-                t!("zhihu-voteup", count = item.voteup.to_string())
+                "  - {}\n",
+                t!(
+                    "zhihu-comment-more-replies",
+                    count = comment.reply_count.to_string()
+                )
             ));
         }
+    }
+    if !c.items.is_empty() {
         out.push('\n');
-        if !item.excerpt.is_empty() {
-            out.push_str(&format!("  {}\n", inline(&excerpt(&item.excerpt))));
-        }
-        out.push('\n');
+    }
+    if view.loading {
+        out.push_str(&format!("{}\n\n", t!("zhihu-comments-loading")));
+    } else if let Some(error) = &view.error {
+        out.push_str(&format!(
+            "{} · [{}]({SCHEME}more-comments/{key})\n\n",
+            inline(error),
+            t!("zhihu-retry")
+        ));
+    } else if c.next.is_some() {
+        out.push_str(&format!(
+            "[{}]({SCHEME}more-comments/{key})\n\n",
+            t!("zhihu-comments-more")
+        ));
+    } else if c.items.is_empty() {
+        out.push_str(&format!("{}\n\n", t!("zhihu-comments-empty")));
+    }
+    out
+}
+
+/// 一条评论：作者（楼中楼带回复对象）、赞数、日期、「回复」，下一行是内容。
+fn push_comment(out: &mut String, key: &str, comment: &Comment, indent: &str) {
+    let mut head = format!("**{}**", inline(&comment.author));
+    if let Some(to) = &comment.reply_to {
+        head.push_str(&format!(" {} **{}**", t!("zhihu-reply-to"), inline(to)));
+    }
+    if comment.likes > 0 {
+        head.push_str(&format!(
+            " · {}",
+            t!("zhihu-comment-likes", count = comment.likes.to_string())
+        ));
+    }
+    if comment.created > 0 {
+        head.push_str(&format!(" · {}", date(comment.created)));
+    }
+    head.push_str(&format!(
+        " · [{}]({SCHEME}comment/{key}/{})",
+        t!("zhihu-reply"),
+        comment.id
+    ));
+    out.push_str(&format!("{indent}- {head}\n"));
+    for line in comment.content.lines().filter(|l| !l.trim().is_empty()) {
+        out.push_str(&format!("{indent}  {}\n", inline(line.trim())));
     }
 }
 
@@ -248,26 +426,6 @@ fn kind_label(kind: Kind) -> &'static str {
         Kind::Article => t!("zhihu-kind-article"),
         Kind::Question => t!("zhihu-kind-question"),
     }
-}
-
-/// 赞同数、日期与「收藏到本地」「原文」链接。
-fn meta_line(item: &Item, save: bool) -> String {
-    let mut parts = vec![t!("zhihu-voteup", count = item.voteup.to_string())];
-    if item.comments > 0 {
-        parts.push(t!("zhihu-comments", count = item.comments.to_string()));
-    }
-    if item.created > 0 {
-        parts.push(date(item.created));
-    }
-    if save && item.content.is_some() {
-        parts.push(format!(
-            "[{}]({SCHEME}save/{}/{})",
-            t!("zhihu-save"),
-            item.kind.name(),
-            item.id
-        ));
-    }
-    format!("{}\n\n", parts.join(" · "))
 }
 
 /// Unix 秒对应的 UTC 日期 `YYYY-MM-DD`。

@@ -573,6 +573,8 @@ impl App {
             PromptKind::GoTo => self.goto_line(&input),
             #[cfg(not(target_arch = "wasm32"))]
             PromptKind::Zhihu => self.submit_zhihu(&input),
+            #[cfg(not(target_arch = "wasm32"))]
+            PromptKind::ZhihuComment(draft) => self.submit_zhihu_comment(draft, &input),
         }
         self.relayout();
         self.request_redraw();

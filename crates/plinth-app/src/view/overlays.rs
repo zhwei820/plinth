@@ -231,16 +231,22 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
             crate::app::PromptKind::GoTo => {
                 let total = app.editor.active().map_or(0, |d| d.text().line_count());
                 (
-                    t!("workspace-goto-title"),
+                    std::borrow::Cow::Borrowed(t!("workspace-goto-title")),
                     t!("workspace-goto-placeholder"),
                     t!("workspace-goto-total", count = total),
                 )
             }
             #[cfg(not(target_arch = "wasm32"))]
             crate::app::PromptKind::Zhihu => (
-                t!("zhihu-prompt-title"),
+                t!("zhihu-prompt-title").into(),
                 t!("zhihu-prompt-placeholder"),
                 t!("zhihu-prompt-hint").to_owned(),
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::app::PromptKind::ZhihuComment(draft) => (
+                crate::app::App::zhihu_comment_title(draft).into(),
+                t!("zhihu-comment-placeholder"),
+                t!("zhihu-comment-hint").to_owned(),
             ),
         };
         // 右侧的说明最多占一半宽度，保证输入框留有空间。

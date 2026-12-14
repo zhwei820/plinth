@@ -1,7 +1,7 @@
 //! 知乎网页版接口：带用户的  经系统 `curl` 请求，解析成 [`Page`]。
 //!
-//! 下列接口带 Cookie、不带 `x-zse-96` 签名即可访问；问题详情接口必须签名，改从问题页 HTML 的
-//! `js-initialData` 读取。Cookie 只发给知乎自己的域名，经标准输入传给 `curl`，不出现在命令行参数中。
+//! 下列接口带 Cookie、不带 `x-zse-96` 签名即可访问（含赞同、评论）；问题详情接口必须签名，
+//! 改从问题页 HTML 的 `js-initialData` 读取。Cookie 只发给知乎自己的域名，经标准输入传给 `curl`，不出现在命令行参数中。
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -105,6 +105,8 @@ pub(crate) struct Item {
     pub comments: i64,
     /// 创建时间（Unix 秒），没有时为 0。
     pub created: i64,
+    /// 我的投票：1 赞同，-1 反对，0 没投。
+    pub voting: i64,
 }
 
 impl Item {
@@ -148,8 +150,55 @@ impl Item {
                 .map(number)
                 .find(|n| *n > 0)
                 .unwrap_or(0),
+            voting: number(&json["relationship"]["voting"]),
         })
     }
+}
+
+/// 一条评论；楼中楼回复放在 `replies` 里。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Comment {
+    pub id: String,
+    pub author: String,
+    /// 回复的是谁（楼中楼）。
+    pub reply_to: Option<String>,
+    pub content: String,
+    pub likes: i64,
+    pub created: i64,
+    /// 楼中楼回复的总数；`replies` 只是其中前几条。
+    pub reply_count: i64,
+    pub replies: Vec<Comment>,
+}
+
+impl Comment {
+    fn from_json(json: &Value) -> Self {
+        Self {
+            id: text(&json["id"]),
+            author: text(&json["author"]["name"]),
+            reply_to: json["reply_to_author"]["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
+            content: strip_tags(&text(&json["content"])),
+            likes: number(&json["like_count"]),
+            created: number(&json["created_time"]),
+            reply_count: number(&json["child_comment_count"]),
+            replies: json["child_comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(Self::from_json)
+                .collect(),
+        }
+    }
+}
+
+/// 一页评论。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Comments {
+    pub items: Vec<Comment>,
+    pub total: i64,
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,11 +247,98 @@ impl Page {
     pub(crate) fn find(&self, kind: Kind, id: &str) -> Option<&Item> {
         match self {
             Self::Single(item) => Some(item),
-            Self::Question { answers, .. } => answers.iter().find(|a| a.id == id),
-            _ => None,
+            Self::Question { answers, .. }
+            | Self::Recommend { items: answers, .. }
+            | Self::Search { items: answers, .. } => answers.iter().find(|a| a.id == id),
         }
         .filter(|item| item.kind == kind && item.id == id && item.content.is_some())
     }
+
+    /// 页面中 `kind`、`id` 的那一篇（列表项也算），可以改。
+    pub(crate) fn find_mut(&mut self, kind: Kind, id: &str) -> Option<&mut Item> {
+        let items = match self {
+            Self::Single(item) => std::slice::from_mut(item),
+            Self::Question { answers: items, .. }
+            | Self::Recommend { items, .. }
+            | Self::Search { items, .. } => items.as_mut_slice(),
+        };
+        items.iter_mut().find(|i| i.kind == kind && i.id == id)
+    }
+}
+
+/// 评论接口中内容类型的路径段。
+fn comment_resource(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Answer => "answers",
+        Kind::Article => "articles",
+        Kind::Question => "questions",
+    }
+}
+
+/// 给回答投票：`voting` 为 1 赞同、-1 反对、0 取消。返回投票后的（我的投票，赞同数）。
+pub(crate) fn vote(id: &str, voting: i64, cookie: &str) -> Result<(i64, i64), String> {
+    let kind = match voting {
+        1 => "up",
+        -1 => "down",
+        _ => "neutral",
+    };
+    let data = post_json(
+        &format!("{WWW}/api/v4/answers/{id}/voters"),
+        &serde_json::json!({ "type": kind }),
+        cookie,
+    )?;
+    Ok((number(&data["voting"]), number(&data["voteup_count"])))
+}
+
+/// 取回 `kind`、`id` 的一页评论（按热度）；`next` 是上一页给出的下一页地址。
+pub(crate) fn comments(
+    kind: Kind,
+    id: &str,
+    next: Option<&str>,
+    cookie: &str,
+) -> Result<Comments, String> {
+    let url = next.map_or_else(
+        || {
+            format!(
+                "{WWW}/api/v4/comment_v5/{}/{id}/root_comment?order_by=score&limit=10",
+                comment_resource(kind)
+            )
+        },
+        str::to_owned,
+    );
+    let data = get_json(&url, cookie)?;
+    Ok(comments_page(&data))
+}
+
+/// 评论接口的应答。
+pub(crate) fn comments_page(data: &Value) -> Comments {
+    Comments {
+        items: list(data).map(Comment::from_json).collect(),
+        total: number(&data["counts"]["total_counts"]),
+        next: next_page(data),
+    }
+}
+
+/// 给 `kind`、`id` 发评论；`reply` 是回复的那条评论。
+pub(crate) fn post_comment(
+    kind: Kind,
+    id: &str,
+    reply: Option<&str>,
+    content: &str,
+    cookie: &str,
+) -> Result<(), String> {
+    post_json(
+        &format!(
+            "{WWW}/api/v4/comment_v5/{}/{id}/comment",
+            comment_resource(kind)
+        ),
+        &serde_json::json!({
+            "content": content,
+            "reply_comment_id": reply.unwrap_or_default(),
+        }),
+        cookie,
+    )
+    .map(|_| ())
 }
 
 /// 存放 Cookie 的文件：`~/.config/zhihu/cookie`，内容是浏览器请求头里整段 `Cookie` 的值。
@@ -353,7 +489,7 @@ fn next_page(data: &Value) -> Option<String> {
 }
 
 fn get_json(url: &str, cookie: &str) -> Result<Value, String> {
-    let (status, body) = request(url, cookie, true)?;
+    let (status, body) = request(url, cookie, true, None)?;
     let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     check(status, &json)?;
     if json.is_object() {
@@ -363,8 +499,15 @@ fn get_json(url: &str, cookie: &str) -> Result<Value, String> {
     }
 }
 
+fn post_json(url: &str, body: &Value, cookie: &str) -> Result<Value, String> {
+    let (status, body) = request(url, cookie, true, Some(&body.to_string()))?;
+    let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    check(status, &json)?;
+    Ok(json)
+}
+
 fn get_text(url: &str, cookie: &str) -> Result<String, String> {
-    let (status, body) = request(url, cookie, false)?;
+    let (status, body) = request(url, cookie, false, None)?;
     check(status, &Value::Null)?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
@@ -396,8 +539,13 @@ fn allowed(url: &str) -> bool {
     })
 }
 
-/// 用 `curl` 取回 `url`，返回状态码与应答正文。
-fn request(url: &str, cookie: &str, api: bool) -> Result<(u16, Vec<u8>), String> {
+/// 用 `curl` 取回 `url`（`post` 为 JSON 正文时发 POST），返回状态码与应答正文。
+fn request(
+    url: &str,
+    cookie: &str,
+    api: bool,
+    post: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
     if !allowed(url) {
         return Err(t!("zhihu-unexpected").to_owned());
     }
@@ -410,6 +558,18 @@ fn request(url: &str, cookie: &str, api: bool) -> Result<(u16, Vec<u8>), String>
     header("Referer", &format!("{WWW}/"));
     if api {
         header("x-requested-with", "fetch");
+    }
+    if let Some(body) = post {
+        header("Content-Type", "application/json");
+        // Cookie 里有 `_xsrf` 时一并带上：知乎的部分写接口要求两者一致。
+        if let Some(xsrf) = cookie
+            .split(';')
+            .find_map(|kv| kv.trim().strip_prefix("_xsrf="))
+        {
+            header("x-xsrftoken", xsrf);
+        }
+        config.push_str("request = \"POST\"\n");
+        config.push_str(&format!("data-binary = \"{}\"\n", escape(body)));
     }
     let mut command = crate::web::curl();
     command

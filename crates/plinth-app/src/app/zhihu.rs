@@ -1,7 +1,9 @@
-//! 知乎阅读：首页推荐、搜索、问题、回答和专栏文章在只读阅读标签中显示，可以收藏到工作区。
+//! 知乎阅读：首页推荐、搜索、问题、回答和专栏文章在只读阅读标签中显示，可以收藏到工作区，
+//! 也可以给回答投票、看评论、发评论。
 //!
 //! 内容在后台取回（见 [`api`]），排成 Markdown 显示（见 [`page`]）。知乎标签中点到的知乎链接在
-//! 新的知乎标签中打开；页面中的「下一页」「收藏到本地」是 [`page::SCHEME`] 开头的链接。
+//! 新的知乎标签中打开；页面中的操作（下一页、收藏、展开、投票、评论）是 [`page::SCHEME`] 开头的
+//! 链接。操作改变页面时按同一个文档 id 重排，预览按 id 记住的滚动位置保留，不会跳动。
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -24,6 +26,27 @@ const FOLDER: &str = "知乎";
 type Fetched = (DocumentId, Target, Result<Page, String>);
 type Saved = Result<PathBuf, String>;
 
+/// 后台完成的投票、评论请求；`key` 见 [`page::key`]。
+enum Done {
+    Voted {
+        doc: DocumentId,
+        key: String,
+        result: Result<(i64, i64), String>,
+    },
+    Comments {
+        doc: DocumentId,
+        key: String,
+        /// 是下一页，接在已有评论后面。
+        more: bool,
+        result: Result<api::Comments, String>,
+    },
+    Posted {
+        doc: DocumentId,
+        key: String,
+        result: Result<(), String>,
+    },
+}
+
 /// 一个知乎标签显示的内容。
 struct Tab {
     target: Target,
@@ -31,6 +54,8 @@ struct Tab {
     page: Option<Page>,
     /// 当前这一页的地址：第一页为 `None`，翻页后为上一页给出的下一页地址；重试时沿用。
     at: Option<String>,
+    /// 展开的全文、打开的评论；取回新的一页时清空。
+    view: page::View,
 }
 
 /// 知乎阅读在一个窗口中的状态。
@@ -38,6 +63,7 @@ pub(crate) struct Zhihu {
     tabs: HashMap<DocumentId, Tab>,
     fetched: (mpsc::Sender<Fetched>, mpsc::Receiver<Fetched>),
     saved: (mpsc::Sender<Saved>, mpsc::Receiver<Saved>),
+    done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
 impl Default for Zhihu {
@@ -46,8 +72,18 @@ impl Default for Zhihu {
             tabs: HashMap::new(),
             fetched: mpsc::channel(),
             saved: mpsc::channel(),
+            done: mpsc::channel(),
         }
     }
+}
+
+/// 评论输入条在写什么：标签 `doc` 中 `key`（[`page::key`]）的评论，`reply` 为回复的（评论 id，
+/// 作者）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentDraft {
+    pub doc: DocumentId,
+    pub key: String,
+    pub reply: Option<(String, String)>,
 }
 
 impl App {
@@ -77,6 +113,7 @@ impl App {
                 target: target.clone(),
                 page: None,
                 at: None,
+                view: page::View::default(),
             },
         );
         self.activate_tab(index);
@@ -92,14 +129,26 @@ impl App {
         });
     }
 
-    /// 收取后台取回的知乎内容和收藏结果。
+    /// 在后台带着 Cookie 执行 `work`，结果交给 [`App::poll_zhihu`]。
+    fn zhihu_request(
+        &mut self,
+        work: impl FnOnce(Result<String, String>) -> Done + Send + 'static,
+    ) {
+        let sender = self.zhihu.done.0.clone();
+        self.spawn_blocking_then(UserEvent::Zhihu, move || {
+            let _ = sender.send(work(api::read_cookie()));
+        });
+    }
+
+    /// 收取后台取回的知乎内容、收藏、投票和评论结果。
     pub(in crate::app) fn poll_zhihu(&mut self) {
         while let Ok((id, target, result)) = self.zhihu.fetched.1.try_recv() {
             let Some(tab) = self.zhihu.tabs.get_mut(&id).filter(|t| t.target == target) else {
                 continue;
             };
+            tab.view = page::View::default();
             let text = match &result {
-                Ok(page) => page::render(page),
+                Ok(page) => page::render(page, &tab.view),
                 Err(error) => page::failure(&target, error),
             };
             let title = result.as_ref().ok().map(page::title);
@@ -127,7 +176,134 @@ impl App {
                 Err(error) => self.notify(NoticeKind::Error, error),
             }
         }
+        while let Ok(done) = self.zhihu.done.1.try_recv() {
+            self.zhihu_done(done);
+        }
         self.request_redraw();
+    }
+
+    fn zhihu_done(&mut self, done: Done) {
+        match done {
+            Done::Voted { doc, key, result } => match result {
+                Ok((voting, voteup)) => {
+                    let item = self.zhihu.tabs.get_mut(&doc).and_then(|tab| {
+                        let (kind, id) = page::parse_key(&key)?;
+                        tab.page.as_mut()?.find_mut(kind, id)
+                    });
+                    if let Some(item) = item {
+                        item.voting = voting;
+                        item.voteup = voteup;
+                    }
+                    self.rerender_zhihu(doc);
+                }
+                Err(error) => {
+                    self.notify(NoticeKind::Error, t!("zhihu-vote-failed", error = error));
+                }
+            },
+            Done::Comments {
+                doc,
+                key,
+                more,
+                result,
+            } => {
+                let Some(open) = self
+                    .zhihu
+                    .tabs
+                    .get_mut(&doc)
+                    .and_then(|tab| tab.view.comments.get_mut(&key))
+                else {
+                    // 取回前已收起。
+                    return;
+                };
+                open.loading = false;
+                match result {
+                    Ok(page) if more => {
+                        open.comments.items.extend(page.items);
+                        open.comments.next = page.next;
+                        open.error = None;
+                    }
+                    Ok(page) => {
+                        open.comments = page;
+                        open.error = None;
+                    }
+                    Err(error) => open.error = Some(error),
+                }
+                self.rerender_zhihu(doc);
+            }
+            Done::Posted { doc, key, result } => match result {
+                Ok(()) => {
+                    self.flash(t!("zhihu-comment-posted"));
+                    let count = self.zhihu.tabs.get_mut(&doc).and_then(|tab| {
+                        let (kind, id) = page::parse_key(&key)?;
+                        tab.page.as_mut()?.find_mut(kind, id)
+                    });
+                    if let Some(item) = count {
+                        item.comments += 1;
+                    }
+                    // 重新取回第一页，新评论出现在里面。
+                    self.load_comments(doc, &key, false);
+                }
+                Err(error) => {
+                    self.notify(NoticeKind::Error, t!("zhihu-comment-failed", error = error));
+                }
+            },
+        }
+    }
+
+    /// 按当前状态重排标签 `doc`。
+    fn rerender_zhihu(&mut self, doc: DocumentId) {
+        let Some(tab) = self.zhihu.tabs.get(&doc) else {
+            return;
+        };
+        let Some(page) = &tab.page else {
+            return;
+        };
+        let text = page::render(page, &tab.view);
+        if !self.editor.update_reading(doc, Reading::Ready(text.into())) {
+            self.zhihu.tabs.remove(&doc);
+            return;
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 在后台取回 `key` 的评论：`more` 时取下一页接在后面，否则从第一页重新取。
+    fn load_comments(&mut self, doc: DocumentId, key: &str, more: bool) {
+        let Some((kind, id)) = page::parse_key(key) else {
+            return;
+        };
+        let Some(tab) = self.zhihu.tabs.get_mut(&doc) else {
+            return;
+        };
+        let open = tab.view.comments.entry(key.to_owned()).or_default();
+        if open.loading {
+            return;
+        }
+        let next = if more {
+            match open.comments.next.clone() {
+                Some(next) => Some(next),
+                // 第一页就失败了，重试仍取第一页。
+                None if open.error.is_some() => None,
+                None => return,
+            }
+        } else {
+            None
+        };
+        let more = next.is_some();
+        open.loading = true;
+        open.error = None;
+        let (key, id) = (key.to_owned(), id.to_owned());
+        self.zhihu_request(move |cookie| {
+            let result =
+                cookie.and_then(|cookie| api::comments(kind, &id, next.as_deref(), &cookie));
+            Done::Comments {
+                doc,
+                key,
+                more,
+                result,
+            }
+        });
+        self.rerender_zhihu(doc);
     }
 
     /// 当前标签是不是知乎标签。
@@ -159,7 +335,8 @@ impl App {
             return;
         };
         let target = tab.target.clone();
-        match op {
+        let (verb, rest) = op.split_once('/').unwrap_or((op, ""));
+        match verb {
             "next" => {
                 let Some(next) = tab.page.as_ref().and_then(Page::next).map(str::to_owned) else {
                     return;
@@ -173,24 +350,112 @@ impl App {
                 self.editor.update_reading(id, Reading::Loading);
                 self.fetch_zhihu(id, target, at);
             }
-            _ => {
-                let Some((kind, item)) = op.strip_prefix("save/").and_then(|s| s.split_once('/'))
+            "expand" => {
+                tab.view.expanded.insert(rest.to_owned());
+                self.rerender_zhihu(id);
+            }
+            "fold" => {
+                tab.view.expanded.remove(rest);
+                self.rerender_zhihu(id);
+            }
+            "comments" => {
+                if tab.view.comments.remove(rest).is_some() {
+                    self.rerender_zhihu(id);
+                } else {
+                    self.load_comments(id, rest, false);
+                }
+            }
+            "more-comments" => self.load_comments(id, rest, true),
+            "comment" => {
+                // `comment/<kind>/<id>` 或 `comment/<kind>/<id>/<评论 id>`。
+                let mut parts = rest.splitn(3, '/');
+                let (Some(kind), Some(item)) = (parts.next(), parts.next()) else {
+                    return;
+                };
+                let key = format!("{kind}/{item}");
+                let reply = parts.next().map(|cid| {
+                    let name = tab
+                        .view
+                        .comments
+                        .get(&key)
+                        .and_then(|open| {
+                            open.comments
+                                .items
+                                .iter()
+                                .flat_map(|c| std::iter::once(c).chain(&c.replies))
+                                .find(|c| c.id == cid)
+                        })
+                        .map(|c| c.author.clone())
+                        .unwrap_or_default();
+                    (cid.to_owned(), name)
+                });
+                let draft = CommentDraft {
+                    doc: id,
+                    key,
+                    reply,
+                };
+                self.open_prompt(PromptKind::ZhihuComment(draft), TextField::default());
+            }
+            "vote" => {
+                // `vote/answer/<id>/<投票>`。
+                let Some((key, voting)) = rest.rsplit_once('/') else {
+                    return;
+                };
+                let (Some((Kind::Answer, answer)), Ok(voting)) =
+                    (page::parse_key(key), voting.parse::<i64>())
                 else {
                     return;
                 };
-                let kind = match kind {
-                    "answer" => Kind::Answer,
-                    "article" => Kind::Article,
-                    _ => return,
-                };
-                let item = tab.page.as_ref().and_then(|p| p.find(kind, item)).cloned();
+                let (key, answer) = (key.to_owned(), answer.to_owned());
+                self.zhihu_request(move |cookie| Done::Voted {
+                    doc: id,
+                    key,
+                    result: cookie.and_then(|cookie| api::vote(&answer, voting, &cookie)),
+                });
+            }
+            "save" => {
+                let item = page::parse_key(rest)
+                    .and_then(|(kind, item)| tab.page.as_ref()?.find(kind, item))
+                    .cloned();
                 if let Some(item) = item {
                     self.save_zhihu(item);
                 }
             }
+            _ => {}
         }
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 评论输入条中的回车：在后台发表 `draft` 这条评论。
+    pub(in crate::app) fn submit_zhihu_comment(&mut self, draft: CommentDraft, input: &str) {
+        let content = input.trim().to_owned();
+        if content.is_empty() {
+            return;
+        }
+        let Some((kind, id)) = page::parse_key(&draft.key) else {
+            return;
+        };
+        let id = id.to_owned();
+        let CommentDraft { doc, key, reply } = draft;
+        self.flash(t!("zhihu-comment-posting"));
+        self.zhihu_request(move |cookie| {
+            let reply = reply.as_ref().map(|(cid, _)| cid.as_str());
+            Done::Posted {
+                doc,
+                key,
+                result: cookie
+                    .and_then(|cookie| api::post_comment(kind, &id, reply, &content, &cookie)),
+            }
+        });
+    }
+
+    /// 评论输入条的标题：写评论，或回复某人。
+    pub(crate) fn zhihu_comment_title(draft: &CommentDraft) -> String {
+        match &draft.reply {
+            Some((_, name)) if !name.is_empty() => t!("zhihu-reply-title", name = name.as_str()),
+            _ => t!("zhihu-comment-title").to_owned(),
+        }
     }
 
     /// 在后台把 `item` 存为工作区 `知乎/` 目录中的 Markdown，图片下载到旁边的 `assets/`。

@@ -291,6 +291,9 @@ pub enum PromptKind {
     /// 知乎：链接、搜索关键词，留空为首页推荐。
     #[cfg(not(target_arch = "wasm32"))]
     Zhihu,
+    /// 知乎：给一篇内容写评论或回复评论。
+    #[cfg(not(target_arch = "wasm32"))]
+    ZhihuComment(zhihu::CommentDraft),
 }
 
 impl App {

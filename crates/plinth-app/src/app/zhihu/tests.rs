@@ -87,7 +87,7 @@ fn answer_content_uses_original_images_and_real_links() {
 #[test]
 fn pages_offer_save_and_next_links() {
     let item = answer();
-    let single = page::render(&Page::Single(item.clone()));
+    let single = page::render(&Page::Single(item.clone()), &Default::default());
     assert!(single.contains("plinth-zhihu:save/answer/456"), "{single}");
     assert!(
         single.contains("https://www.zhihu.com/question/123)"),
@@ -103,7 +103,7 @@ fn pages_offer_save_and_next_links() {
         answers: vec![item.clone()],
         next: Some("https://www.zhihu.com/api/v4/questions/123/feeds?cursor=x".into()),
     };
-    let text = page::render(&question);
+    let text = page::render(&question, &Default::default());
     assert!(text.starts_with("# Q \\[1\\]\n"), "{text}");
     assert!(text.contains("plinth-zhihu:next"), "{text}");
     assert_eq!(question.find(Kind::Answer, "456"), Some(&item));
@@ -178,7 +178,8 @@ fn recommendations_list_answers_and_articles_and_page_on() {
             {"type": "feed", "target": {
                 "type": "answer", "id": 1, "excerpt": "摘要",
                 "question": {"id": 9, "title": "问题一"},
-                "author": {"name": "张三"}, "voteup_count": 12
+                "author": {"name": "张三"}, "voteup_count": 12,
+                "content": "<p>第一段</p>\n<pre><code>a\n  b</code></pre><p>末段</p>"
             }},
             {"type": "feed_advert", "target": {}},
             {"type": "feed", "target": {"type": "article", "id": 2, "title": "文章二"}}
@@ -194,7 +195,7 @@ fn recommendations_list_answers_and_articles_and_page_on() {
         page.next(),
         Some("https://www.zhihu.com/api/v3/feed/topstory/recommend?page_number=2")
     );
-    let text = page::render(&page);
+    let text = page::render(&page, &Default::default());
     assert!(
         text.contains("[问题一](https://www.zhihu.com/question/9/answer/1)"),
         "{text}"
@@ -204,4 +205,94 @@ fn recommendations_list_answers_and_articles_and_page_on() {
         "{text}"
     );
     assert!(text.contains("plinth-zhihu:next"), "{text}");
+}
+
+#[test]
+fn list_items_expand_in_place() {
+    let data = json!({"data": [{"type": "feed", "target": {
+        "type": "answer", "id": 1, "excerpt": "摘要",
+        "question": {"id": 9, "title": "问题一"},
+        "content": "<p>第一段</p><p>第二段</p>"
+    }}]});
+    let page = api::recommend_page(&data);
+    let folded = page::render(&page, &Default::default());
+    assert!(
+        folded.contains("摘要 [展开全文 ▾](plinth-zhihu:expand/answer/1)"),
+        "{folded}"
+    );
+    assert!(!folded.contains("第二段"), "{folded}");
+
+    let mut view = page::View::default();
+    view.expanded.insert(page::key(Kind::Answer, "1"));
+    let text = page::render(&page, &view);
+    assert!(text.contains("\n  第一段\n\n  第二段\n"), "{text}");
+    assert!(text.contains("(plinth-zhihu:fold/answer/1)"), "{text}");
+    assert!(text.contains("plinth-zhihu:save/answer/1"), "{text}");
+    assert!(page.find(Kind::Answer, "1").is_some());
+}
+
+#[test]
+fn answers_offer_votes_and_comments() {
+    let data = json!({"data": [{"type": "feed", "target": {
+        "type": "answer", "id": 1, "excerpt": "摘要", "voteup_count": 7, "comment_count": 3,
+        "question": {"id": 9, "title": "问题一"},
+        "relationship": {"voting": 1}
+    }}]});
+    let mut page = api::recommend_page(&data);
+    let text = page::render(&page, &Default::default());
+    // 已赞同：再点是取消（0）；反对是 -1。
+    assert!(
+        text.contains("[▲ 已赞同 7](plinth-zhihu:vote/answer/1/0)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[▼ 反对](plinth-zhihu:vote/answer/1/-1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[3 条评论](plinth-zhihu:comments/answer/1)"),
+        "{text}"
+    );
+
+    page.find_mut(Kind::Answer, "1").unwrap().voting = 0;
+    let comments = api::comments_page(&json!({
+        "data": [{
+            "id": "11", "content": "第一条<br>第二行", "like_count": 5, "created_time": 1_700_000_000,
+            "author": {"name": "甲"}, "child_comment_count": 4,
+            "child_comments": [{"id": "12", "content": "回复[捂脸]", "author": {"name": "乙"},
+                "reply_to_author": {"name": "甲"}}]
+        }],
+        "counts": {"total_counts": 3},
+        "paging": {"is_end": false, "next": "https://www.zhihu.com/api/v4/comment_v5/answers/1/root_comment?offset=x"}
+    }));
+    let mut view = page::View::default();
+    view.comments.insert(
+        page::key(Kind::Answer, "1"),
+        page::CommentsView {
+            comments,
+            ..Default::default()
+        },
+    );
+    let text = page::render(&page, &view);
+    assert!(
+        text.contains("[▲ 赞同 7](plinth-zhihu:vote/answer/1/1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[收起评论](plinth-zhihu:comments/answer/1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[写评论](plinth-zhihu:comment/answer/1)"),
+        "{text}"
+    );
+    assert!(text.contains("  - **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n    第一条\n    第二行\n"), "{text}");
+    assert!(text.contains("    - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n      回复\\[捂脸\\]\n"), "{text}");
+    assert!(text.contains("共 4 条回复"), "{text}");
+    assert!(
+        text.contains("[更多评论](plinth-zhihu:more-comments/answer/1)"),
+        "{text}"
+    );
+    assert_eq!(page::parse_key("answer/1"), Some((Kind::Answer, "1")));
+    assert_eq!(page::parse_key("answer/1/2"), None);
 }
