@@ -457,7 +457,7 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
         .unwrap();
     let (x, y) = tree_row_center(&app, row);
     app.on_mouse_move(x, y);
-    let (_, add, more) = app.notebook_folder_actions(x, y).unwrap();
+    let (_, add, add_folder, more) = app.notebook_folder_actions(x, y).unwrap();
     press(&mut app, more);
     assert_eq!(
         app.overlays.context_menu.as_ref().unwrap().target,
@@ -466,6 +466,18 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     app.dismiss_popup();
     press(&mut app, add);
     assert_eq!(app.panels.name_input.as_ref().unwrap().dir, folder);
+    assert_eq!(
+        app.panels.name_input.as_ref().unwrap().kind,
+        plinth_editor::EntryKind::File
+    );
+    app.close_name_input();
+    app.on_mouse_move(x, y);
+    press(&mut app, add_folder);
+    assert_eq!(app.panels.name_input.as_ref().unwrap().dir, folder);
+    assert_eq!(
+        app.panels.name_input.as_ref().unwrap().kind,
+        plinth_editor::EntryKind::Dir
+    );
     app.close_name_input();
 
     let tea = root.join("Recipes/茶.md");

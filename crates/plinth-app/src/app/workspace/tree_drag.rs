@@ -175,6 +175,7 @@ impl App {
                 Hover::TreeRow(i) | Hover::CloudBadge(i) => Some(i),
                 Hover::NotebookNav(
                     crate::app::workspace::notebook::SidebarTarget::FolderNew(i)
+                    | crate::app::workspace::notebook::SidebarTarget::FolderNewFolder(i)
                     | crate::app::workspace::notebook::SidebarTarget::FolderContext(i),
                 ) => Some(i),
                 _ => None,

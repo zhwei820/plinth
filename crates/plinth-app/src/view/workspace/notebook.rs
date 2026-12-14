@@ -249,13 +249,14 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
 
 pub(super) fn draw_folder_actions(app: &App, frame: &mut Frame<'_>) {
     let (x, y) = app.mouse();
-    let Some((index, add, more)) = app.notebook_folder_actions(x, y) else {
+    let Some((index, add, add_folder, more)) = app.notebook_folder_actions(x, y) else {
         return;
     };
     let p = &app.palette;
     let clip = app.layout.tree;
     for (r, target) in [
         (add, SidebarTarget::FolderNew(index)),
+        (add_folder, SidebarTarget::FolderNewFolder(index)),
         (more, SidebarTarget::FolderContext(index)),
     ] {
         draw_button(
@@ -267,6 +268,7 @@ pub(super) fn draw_folder_actions(app: &App, frame: &mut Frame<'_>) {
             false,
         );
     }
-    icons::plus(frame, center(add), 8.0, p.text_muted, add);
+    icons::add_file(frame, center(add), p.text_muted, add);
+    icons::add_folder(frame, center(add_folder), p.text_muted, add_folder);
     icons::more(frame, center(more), p.text_muted, more);
 }

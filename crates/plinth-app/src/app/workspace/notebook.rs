@@ -22,6 +22,7 @@ pub(crate) enum SidebarTarget {
     Recent(usize),
     MoreFolders,
     FolderNew(usize),
+    FolderNewFolder(usize),
     FolderContext(usize),
 }
 
@@ -333,7 +334,12 @@ impl App {
             self.panels.sidebar.flat_notes.scroll.clamp(0.0, max);
     }
 
-    pub(crate) fn notebook_folder_actions(&self, x: f32, y: f32) -> Option<(usize, Rect, Rect)> {
+    /// 鼠标所在目录行右侧的悬停按钮：（行号，新建文件，新建目录，更多）。
+    pub(crate) fn notebook_folder_actions(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, Rect, Rect, Rect)> {
         let tree = self.layout.tree;
         if !self.notebook_sidebar()
             || self.sidebar_flat_list()
@@ -366,8 +372,9 @@ impl App {
             .intersect(tree)
         };
         let more = button(tree.right() - 14.0);
-        let add = button(more.x - 1.0);
-        Some((index, add, more))
+        let add_folder = button(more.x - 1.0);
+        let add = button(add_folder.x - 1.0);
+        Some((index, add, add_folder, more))
     }
 
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
@@ -409,9 +416,11 @@ impl App {
                 }
                 return None;
             }
-            let (index, new, more) = self.notebook_folder_actions(x, y)?;
+            let (index, new, new_folder, more) = self.notebook_folder_actions(x, y)?;
             if new.contains(x, y) {
                 Some(SidebarTarget::FolderNew(index))
+            } else if new_folder.contains(x, y) {
+                Some(SidebarTarget::FolderNewFolder(index))
             } else {
                 more.contains(x, y)
                     .then_some(SidebarTarget::FolderContext(index))
@@ -497,7 +506,9 @@ impl App {
                 let button = self.panels.sidebar.navigation.more;
                 self.open_context_menu(MenuTarget::Project, menu_below(button));
             }
-            SidebarTarget::FolderNew(index) | SidebarTarget::FolderContext(index) => {
+            SidebarTarget::FolderNew(index)
+            | SidebarTarget::FolderNewFolder(index)
+            | SidebarTarget::FolderContext(index) => {
                 let Some(ws) = &mut self.editor.workspace else {
                     return;
                 };
@@ -509,6 +520,8 @@ impl App {
                 self.focus = Focus::Tree;
                 if target == SidebarTarget::FolderNew(index) {
                     self.start_new_entry(false);
+                } else if target == SidebarTarget::FolderNewFolder(index) {
+                    self.start_new_entry(true);
                 } else {
                     self.open_context_menu(MenuTarget::Tree(Some(path)), self.pointer.mouse);
                 }

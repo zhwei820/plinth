@@ -530,7 +530,7 @@ fn draw_tree_entry(
     let hovered = index.is_some_and(|i| {
         use crate::app::workspace::notebook::SidebarTarget;
         matches!(app.pointer.hover,
-            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::NotebookNav(SidebarTarget::FolderNew(row) | SidebarTarget::FolderContext(row)) if row == i)
+            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::NotebookNav(SidebarTarget::FolderNew(row) | SidebarTarget::FolderNewFolder(row) | SidebarTarget::FolderContext(row)) if row == i)
             || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
 
