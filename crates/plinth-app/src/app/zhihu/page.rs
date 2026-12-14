@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use plinth_i18n::t;
 use plinth_preview::markdown::convert::destination;
+use plinth_preview::markdown::note_links::PLAIN_LINK;
 
 use super::api::{Comment, Comments, Item, Kind, Page, Target};
 
@@ -162,7 +163,7 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
         out.push_str(&format!(
             "### [{}]({})\n\n",
             inline(&item.title),
-            destination(&item.url())
+            destination(&title_url(item))
         ));
         out.push_str(&byline(item, true));
         let key = key(item.kind, &item.id);
@@ -173,6 +174,13 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
                 body.push_str(html_to_markdown(content).trim());
                 body.push_str("\n\n");
             }
+            // 有正文时点摘要在原处展开全文：素链接，显示成正文的样子。
+            Some(_) if !item.excerpt.is_empty() => {
+                body.push_str(&format!(
+                    "[{}]({PLAIN_LINK}{SCHEME}expand/{key})\n\n",
+                    inline(&excerpt(&item.excerpt))
+                ));
+            }
             _ if !item.excerpt.is_empty() => {
                 body.push_str(&format!("{}\n\n", inline(&excerpt(&item.excerpt))));
             }
@@ -181,6 +189,14 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
         let toggle = item.content.is_some().then_some(expanded);
         body.push_str(&actions(item, view, toggle));
         out.push_str(&body);
+    }
+}
+
+/// 列表中标题打开的地方：回答打开所在的问题，文章打开文章。
+fn title_url(item: &Item) -> String {
+    match (item.kind, &item.question_id) {
+        (Kind::Answer, Some(q)) => format!("https://www.zhihu.com/question/{q}"),
+        _ => item.url(),
     }
 }
 
@@ -197,7 +213,7 @@ fn byline(item: &Item, kind: bool) -> String {
     if let Some(headline) = item.author.as_ref().map(|a| one_line(&a.headline))
         && !headline.is_empty()
     {
-        parts.push(inline(&headline));
+        parts.push(inline(&excerpt_to(&headline, HEADLINE)));
     }
     format!("<small>{}</small>\n\n", parts.join(" · "))
 }
@@ -547,15 +563,22 @@ fn one_line(text: &str) -> String {
 
 /// 列表中的摘要：一行，最多 [`EXCERPT`] 个字。
 fn excerpt(text: &str) -> String {
+    excerpt_to(text, EXCERPT)
+}
+
+/// `text` 并成一行，超过 `max` 个字时截断加省略号。
+fn excerpt_to(text: &str, max: usize) -> String {
     let line = one_line(text);
-    if line.chars().count() <= EXCERPT {
+    if line.chars().count() <= max {
         return line;
     }
-    let cut: String = line.chars().take(EXCERPT).collect();
+    let cut: String = line.chars().take(max).collect();
     format!("{cut}…")
 }
 
 const EXCERPT: usize = 120;
+/// 作者行里的签名最多几个字：长签名会把作者行撑成好几行。
+const HEADLINE: usize = 30;
 
 /// 去掉 `<name>…</name>` 整段。
 fn strip_element(html: &str, name: &str) -> String {

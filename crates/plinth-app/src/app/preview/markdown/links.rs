@@ -215,6 +215,9 @@ impl App {
     }
 
     pub(super) fn open_markdown_link_target(&mut self, url: &str) {
+        let url = url
+            .strip_prefix(plinth_preview::note_links::PLAIN_LINK)
+            .unwrap_or(url);
         #[cfg(not(target_arch = "wasm32"))]
         if self.zhihu_link(url) {
             return;

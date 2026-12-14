@@ -203,7 +203,7 @@ fn recommendations_list_answers_and_articles_and_page_on() {
     );
     let text = page::render(&page, &Default::default());
     assert!(
-        text.contains("[问题一](https://www.zhihu.com/question/9/answer/1)"),
+        text.contains("### [问题一](https://www.zhihu.com/question/9)\n"),
         "{text}"
     );
     assert!(
@@ -223,7 +223,7 @@ fn list_items_expand_in_place() {
     let page = api::recommend_page(&data);
     let folded = page::render(&page, &Default::default());
     assert!(
-        folded.contains("\n摘要\n\n<small>[展开全文 ▾](plinth-zhihu:expand/answer/1) · "),
+        folded.contains("\n[摘要](plinth-plain:plinth-zhihu:expand/answer/1)\n\n<small>[展开全文 ▾](plinth-zhihu:expand/answer/1) · "),
         "{folded}"
     );
     assert!(!folded.contains("第二段"), "{folded}");

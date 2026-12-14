@@ -8,6 +8,10 @@ use pulldown_cmark::{Event, LinkType, Options, Tag, TagEnd};
 /// Markdown input cannot supply a literal NUL to that channel.
 pub const WIKI_TARGET: &str = "\0wiki:";
 
+/// 素链接的前缀：网址以它开头的链接按正文的颜色显示，点击时去掉前缀再按后面的网址处理。
+/// 用于整段文字可点、但不该显示成链接的地方（如知乎列表中点摘要展开全文）。
+pub const PLAIN_LINK: &str = "plinth-plain:";
+
 /// Whether the link opens a web page outside the editor.
 pub fn is_web(target: &str) -> bool {
     target.split_once(':').is_some_and(|(scheme, _)| {

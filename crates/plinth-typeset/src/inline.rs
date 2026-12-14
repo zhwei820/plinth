@@ -232,7 +232,15 @@ impl Cx<'_, '_> {
         let mut runs = Vec::new();
         let mut images = inline.images.iter();
         for (range, style) in inline.runs() {
-            let st = self.style_of(style, para);
+            let mut st = self.style_of(style, para);
+            if st.link != 0
+                && inline
+                    .links
+                    .get(st.link as usize - 1)
+                    .is_some_and(|url| url.starts_with(plinth_markdown::note_links::PLAIN_LINK))
+            {
+                st.color = self.style_of(Style { link: 0, ..style }, para).color;
+            }
             end_web_link(&mut atoms, &mut runs, inline, st.link);
             let run = runs.len();
             runs.push(st);
