@@ -367,6 +367,7 @@ fn closed_tab_comes_back_on_blank_open() {
             page: Some(page),
             at: None,
             view,
+            prefetch: None,
         },
     );
     app.preview.markdown.preset_scroll(id, 120.0);

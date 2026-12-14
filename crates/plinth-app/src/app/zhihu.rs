@@ -25,6 +25,8 @@ const FOLDER: &str = "知乎";
 
 type Fetched = (DocumentId, Target, Result<Page, String>);
 type Saved = Result<PathBuf, String>;
+/// 提前取回的下一页：标签、这一页的地址、结果。
+type Prefetched = (DocumentId, String, Result<Page, String>);
 
 /// 后台完成的投票、评论请求；`key` 见 [`page::key`]。
 enum Done {
@@ -64,12 +66,24 @@ struct Tab {
     at: Option<String>,
     /// 展开的全文、打开的评论；取回新的一页时清空。
     view: page::View,
+    /// 首页推荐提前取回的下一页。
+    prefetch: Option<Prefetch>,
+}
+
+struct Prefetch {
+    /// 下一页的地址。
+    at: String,
+    /// 取回的结果；还在取时为 `None`。
+    page: Option<Result<Page, String>>,
+    /// 点了「下一页」时还没取回：取回后直接显示。
+    wanted: bool,
 }
 
 /// 知乎阅读在一个窗口中的状态。
 pub(crate) struct Zhihu {
     tabs: HashMap<DocumentId, Tab>,
     fetched: (mpsc::Sender<Fetched>, mpsc::Receiver<Fetched>),
+    prefetched: (mpsc::Sender<Prefetched>, mpsc::Receiver<Prefetched>),
     saved: (mpsc::Sender<Saved>, mpsc::Receiver<Saved>),
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     /// 最近关掉的、取回过内容的知乎标签；留空回车再打开知乎时原样恢复。
@@ -88,6 +102,7 @@ impl Default for Zhihu {
         Self {
             tabs: HashMap::new(),
             fetched: mpsc::channel(),
+            prefetched: mpsc::channel(),
             saved: mpsc::channel(),
             done: mpsc::channel(),
             closed: None,
@@ -158,12 +173,20 @@ impl App {
             }
         }
         let text = page::render(page, &tab.view);
+        // 还在取的下一页按旧标签送回，会被丢掉：重新取。
+        let refetch = tab.prefetch.as_ref().is_some_and(|p| p.page.is_none());
+        if refetch {
+            tab.prefetch = None;
+        }
         let index = self
             .editor
             .open_reading(&title, Reading::Ready(text.into()));
         let id = self.editor.documents[index].id;
         self.preview.markdown.preset_scroll(id, scroll);
         self.zhihu.tabs.insert(id, tab);
+        if refetch {
+            self.prefetch_zhihu(id);
+        }
         self.activate_tab(index);
     }
 
@@ -184,6 +207,7 @@ impl App {
                 page: None,
                 at: None,
                 view: page::View::default(),
+                prefetch: None,
             },
         );
         self.activate_tab(index);
@@ -213,26 +237,22 @@ impl App {
     /// 收取后台取回的知乎内容、收藏、投票和评论结果。
     pub(in crate::app) fn poll_zhihu(&mut self) {
         while let Ok((id, target, result)) = self.zhihu.fetched.1.try_recv() {
-            let Some(tab) = self.zhihu.tabs.get_mut(&id).filter(|t| t.target == target) else {
+            if self.zhihu.tabs.get(&id).is_some_and(|t| t.target == target) {
+                self.show_zhihu_page(id, result);
+            }
+        }
+        while let Ok((id, at, result)) = self.zhihu.prefetched.1.try_recv() {
+            let Some(prefetch) = (self.zhihu.tabs.get_mut(&id))
+                .and_then(|tab| tab.prefetch.as_mut())
+                .filter(|p| p.at == at)
+            else {
                 continue;
             };
-            tab.view = page::View::default();
-            let text = match &result {
-                Ok(page) => page::render(page, &tab.view),
-                Err(error) => page::failure(&target, error),
-            };
-            let title = result.as_ref().ok().map(page::title);
-            tab.page = result.ok();
-            if !self.editor.update_reading(id, Reading::Ready(text.into())) {
-                self.zhihu.tabs.remove(&id);
-                continue;
+            if prefetch.wanted {
+                self.show_zhihu_page(id, result);
+            } else {
+                prefetch.page = Some(result);
             }
-            if let Some(title) = title.filter(|t| !t.is_empty())
-                && let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id)
-            {
-                doc.title = Some(title);
-            }
-            self.relayout();
         }
         while let Ok(saved) = self.zhihu.saved.1.try_recv() {
             match saved {
@@ -358,6 +378,57 @@ impl App {
                 }
             },
         }
+    }
+
+    /// 在标签 `id` 中显示取回的一页（或失败说明），清掉展开和评论；是首页推荐且有下一页时
+    /// 提前取回下一页。
+    fn show_zhihu_page(&mut self, id: DocumentId, result: Result<Page, String>) {
+        let Some(tab) = self.zhihu.tabs.get_mut(&id) else {
+            return;
+        };
+        tab.view = page::View::default();
+        tab.prefetch = None;
+        let text = match &result {
+            Ok(page) => page::render(page, &tab.view),
+            Err(error) => page::failure(&tab.target, error),
+        };
+        let title = result.as_ref().ok().map(page::title);
+        tab.page = result.ok();
+        if !self.editor.update_reading(id, Reading::Ready(text.into())) {
+            self.zhihu.tabs.remove(&id);
+            return;
+        }
+        if let Some(title) = title.filter(|t| !t.is_empty())
+            && let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id)
+        {
+            doc.title = Some(title);
+        }
+        self.prefetch_zhihu(id);
+        self.relayout();
+    }
+
+    /// 标签 `id` 是首页推荐且有下一页时，在后台提前取回下一页。
+    fn prefetch_zhihu(&mut self, id: DocumentId) {
+        let Some(tab) = self.zhihu.tabs.get_mut(&id) else {
+            return;
+        };
+        if tab.target != Target::Recommend {
+            return;
+        }
+        let Some(at) = tab.page.as_ref().and_then(Page::next).map(str::to_owned) else {
+            return;
+        };
+        tab.prefetch = Some(Prefetch {
+            at: at.clone(),
+            page: None,
+            wanted: false,
+        });
+        let sender = self.zhihu.prefetched.0.clone();
+        self.spawn_blocking_then(UserEvent::Zhihu, move || {
+            let result = api::read_cookie()
+                .and_then(|cookie| api::fetch(&Target::Recommend, Some(&at), &cookie));
+            let _ = sender.send((id, at, result));
+        });
     }
 
     /// 按当前状态重排标签 `doc`。
@@ -491,6 +562,20 @@ impl App {
                     return;
                 };
                 tab.at = Some(next.clone());
+                // 提前取回过的直接用；还在取就等它；取失败了重新取。
+                let ready = match tab.prefetch.as_mut().filter(|p| p.at == next) {
+                    Some(p) if matches!(p.page, Some(Ok(_))) => p.page.take(),
+                    Some(p) if p.page.is_none() => {
+                        p.wanted = true;
+                        self.editor.update_reading(id, Reading::Loading);
+                        return;
+                    }
+                    _ => None,
+                };
+                if let Some(result) = ready {
+                    self.show_zhihu_page(id, result);
+                    return;
+                }
                 self.editor.update_reading(id, Reading::Loading);
                 self.fetch_zhihu(id, target, Some(next));
             }
