@@ -422,6 +422,8 @@ impl App {
             self.zhihu.tabs.remove(&id);
             return;
         }
+        // 新的一页（翻页、刷新）从页首看起。
+        self.preview.markdown.preset_scroll(id, 0.0);
         if let Some(title) = title.filter(|t| !t.is_empty())
             && let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id)
         {

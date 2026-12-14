@@ -419,8 +419,11 @@ fn prefetched_next_page_shows_without_waiting() {
         },
     );
     app.activate_tab(index);
+    app.preview.markdown.preset_scroll(id, 500.0);
 
     app.zhihu_op(id, "next");
+    // 翻页后回到页首。
+    assert_eq!(app.preview.markdown.scroll_of(id), Some(0.0));
     let tab = &app.zhihu.tabs[&id];
     assert!(matches!(&tab.page, Some(Page::Recommend { items, .. }) if items[0].id == "789"));
     assert_eq!(
