@@ -37,7 +37,7 @@ pub(crate) fn render(page: &Page) -> String {
                 }
                 out.push('\n');
                 if !item.excerpt.is_empty() {
-                    out.push_str(&format!("   {}\n", inline(&one_line(&item.excerpt))));
+                    out.push_str(&format!("   {}\n", inline(&excerpt(&item.excerpt))));
                 }
                 out.push('\n');
             }
@@ -68,7 +68,7 @@ pub(crate) fn render(page: &Page) -> String {
                 }
                 out.push('\n');
                 if !item.excerpt.is_empty() {
-                    out.push_str(&format!("  {}\n", inline(&one_line(&item.excerpt))));
+                    out.push_str(&format!("  {}\n", inline(&excerpt(&item.excerpt))));
                 }
                 out.push('\n');
             }
@@ -109,7 +109,7 @@ pub(crate) fn render(page: &Page) -> String {
             if let Some(headline) = item.author.as_ref().map(|a| &a.headline)
                 && !headline.is_empty()
             {
-                out.push_str(&format!(" · {}", inline(headline)));
+                out.push_str(&format!(" · {}", inline(&one_line(headline))));
             }
             out.push_str("\n\n");
             out.push_str(&meta_line(item, true));
@@ -311,6 +311,18 @@ fn inline(text: &str) -> String {
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+
+/// 列表中的摘要：一行，最多 [`EXCERPT`] 个字。
+fn excerpt(text: &str) -> String {
+    let line = one_line(text);
+    if line.chars().count() <= EXCERPT {
+        return line;
+    }
+    let cut: String = line.chars().take(EXCERPT).collect();
+    format!("{cut}…")
+}
+
+const EXCERPT: usize = 120;
 
 /// 去掉 `<name>…</name>` 整段。
 fn strip_element(html: &str, name: &str) -> String {

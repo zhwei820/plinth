@@ -180,6 +180,7 @@ fn live_smoke() {
         Target::Hot,
         Target::Question("2115526323699453975".into()),
         Target::Answer("2115562209162142815".into()),
+        Target::Answer("2115118418047325488".into()),
         Target::Article("678741138".into()),
         Target::Search("rust".into()),
     ] {
