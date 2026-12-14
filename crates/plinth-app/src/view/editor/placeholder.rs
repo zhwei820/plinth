@@ -208,7 +208,7 @@ pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 绘制空标签页（`Reading::NewTab`）：居中的圆角胶囊快捷入口（新建笔记、打开文件、快速打开、浏览主页）。
+/// 绘制空标签页（`Reading::NewTab`）：居中的圆角胶囊快捷入口（新建笔记、打开文件、快速打开、浏览主页、知乎）。
 pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
     #[derive(Clone, Copy)]
     enum Icon {
@@ -216,6 +216,7 @@ pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
         Open,
         Quick,
         Library,
+        Zhihu,
     }
 
     let mut items = vec![
@@ -244,6 +245,14 @@ pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
             Icon::Library,
             t!("editor-new-tab-library"),
             None,
+        ));
+    }
+    if !cfg!(target_arch = "wasm32") && Action::Zhihu.available_in_build() {
+        items.push((
+            PlaceholderAction::Zhihu,
+            Icon::Zhihu,
+            t!("editor-new-tab-zhihu"),
+            Some(Action::Zhihu),
         ));
     }
 
@@ -278,6 +287,7 @@ pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
             Icon::Library => {
                 super::super::workspace::library::home_icon(frame, (ix, iy), fg, editor)
             }
+            Icon::Zhihu => icons::globe(frame, (ix, iy), 1.0, fg, editor),
         }
 
         ui_text(frame, app, rect.x + 40.0, rect, label, fg, editor);

@@ -224,3 +224,4 @@ editor-new-tab-new-note = New note
 editor-new-tab-open-file = Open file
 editor-new-tab-quick-open = Quick open
 editor-new-tab-library = Browse library
+editor-new-tab-zhihu = Zhihu

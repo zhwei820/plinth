@@ -1025,6 +1025,13 @@ fn notebook_new_tab_button_opens_empty_tab_and_preserves_existing_tabs() {
             "missing placeholder pill {action:?}"
         );
     }
+    assert_eq!(
+        app.hits
+            .placeholder
+            .iter()
+            .any(|&(_, a)| a == PlaceholderAction::Zhihu),
+        crate::keymap::Action::Zhihu.available_in_build()
+    );
 
     // 在新标签页打开茶.md、再切换到 config.txt：均仅在当前第 2 个标签页内切换，保留第 1 个标签。
     app.open_path(&tea);

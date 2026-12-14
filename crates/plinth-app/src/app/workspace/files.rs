@@ -91,6 +91,8 @@ pub enum PlaceholderAction {
     QuickOpen,
     /// 空标签页上浏览笔记库主页。
     BrowseLibrary,
+    /// 空标签页上打开知乎（热榜、链接或搜索）。
+    Zhihu,
     /// 加密文件输入密码。
     Unlock,
 }
@@ -595,6 +597,10 @@ impl App {
                 self.browse_library();
                 return;
             }
+            PlaceholderAction::Zhihu => {
+                self.run_action(crate::keymap::Action::Zhihu);
+                return;
+            }
             _ => {}
         }
         let Some(index) = self.editor.active else {
@@ -636,7 +642,8 @@ impl App {
             | PlaceholderAction::NewNote
             | PlaceholderAction::OpenFile
             | PlaceholderAction::QuickOpen
-            | PlaceholderAction::BrowseLibrary => {}
+            | PlaceholderAction::BrowseLibrary
+            | PlaceholderAction::Zhihu => {}
         }
 
         self.relayout();

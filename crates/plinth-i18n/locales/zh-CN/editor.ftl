@@ -203,3 +203,4 @@ editor-new-tab-new-note = 新建笔记
 editor-new-tab-open-file = 打开文件
 editor-new-tab-quick-open = 快速打开
 editor-new-tab-library = 浏览主页
+editor-new-tab-zhihu = 知乎
