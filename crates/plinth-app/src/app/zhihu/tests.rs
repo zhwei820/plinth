@@ -353,7 +353,7 @@ fn formula_images_become_math() {
 #[test]
 fn closed_recommend_comes_back_on_blank_open() {
     let mut app = crate::app::snapshot::blank_app(false);
-    let mut open = |app: &mut crate::app::App, target: Target, page: Page, view: page::View| {
+    let open = |app: &mut crate::app::App, target: Target, page: Page, view: page::View| {
         let text = page::render(&page, &view);
         let index = app.editor.open_reading(
             &page::title(&page),
