@@ -226,7 +226,7 @@ fn list_items_expand_in_place() {
     view.expanded.insert(page::key(Kind::Answer, "1"));
     let text = page::render(&page, &view);
     assert!(text.contains("\n  第一段\n\n  第二段\n"), "{text}");
-    assert!(text.contains("(plinth-zhihu:fold/answer/1)"), "{text}");
+    assert!(text.contains("\n  [收起 ▴](plinth-zhihu:fold/answer/1) · "), "{text}");
     assert!(text.contains("plinth-zhihu:save/answer/1"), "{text}");
     assert!(page.find(Kind::Answer, "1").is_some());
 }

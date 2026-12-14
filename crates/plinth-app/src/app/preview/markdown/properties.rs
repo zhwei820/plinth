@@ -324,7 +324,7 @@ impl App {
         properties::panel_with_labels(
             &fields,
             source,
-            id.is_none_or(|id| !md.property_collapsed.contains(&id)),
+            id.is_some_and(|id| md.property_expanded.contains(&id)),
             &labels,
         )
     }
@@ -341,17 +341,17 @@ impl App {
             return;
         };
         let md = &mut self.preview.markdown;
-        let collapsed = if md.property_collapsed.remove(&id) {
+        let expanded = if md.property_expanded.remove(&id) {
             false
         } else {
-            md.property_collapsed.insert(id);
+            md.property_expanded.insert(id);
             true
         };
         if let Some(path) = path {
-            if collapsed {
-                md.path_property_collapsed.insert(path);
+            if expanded {
+                md.path_property_expanded.insert(path);
             } else {
-                md.path_property_collapsed.remove(&path);
+                md.path_property_expanded.remove(&path);
             }
         }
         self.invalidate_property_panel();

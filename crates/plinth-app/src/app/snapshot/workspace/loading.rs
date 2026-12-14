@@ -352,7 +352,7 @@ fn writing_mode_preserves_scroll_property_fold_and_recent_images_across_note_swi
         paint(&mut app);
     }
 
-    // 滚动到图片所在视口并折叠属性面板，再模拟写作模式关闭旧文档并切去另一篇笔记。
+    // 滚动到图片所在视口并展开属性面板（默认收起），再模拟写作模式关闭旧文档并切去另一篇笔记。
     app.preview.markdown.scroll_to(180.0);
     app.toggle_property_panel();
     for _ in 0..3 {
@@ -365,7 +365,7 @@ fn writing_mode_preserves_scroll_property_fold_and_recent_images_across_note_swi
         Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
     ));
     let old_a_id = app.editor.active().unwrap().id;
-    assert!(app.preview.markdown.property_collapsed.contains(&old_a_id));
+    assert!(app.preview.markdown.property_expanded.contains(&old_a_id));
 
     app.close_documents(&[old_a_id]);
     app.open_path(&note_b);
@@ -373,13 +373,13 @@ fn writing_mode_preserves_scroll_property_fold_and_recent_images_across_note_swi
     paint(&mut app);
     let b_id = app.editor.active().unwrap().id;
 
-    // 切回 a.md（分配了全新的 DocumentId）：滚动位置、属性折叠态与本地图片均首帧保留。
+    // 切回 a.md（分配了全新的 DocumentId）：滚动位置、属性展开态与本地图片均首帧保留。
     app.close_documents(&[b_id]);
     app.open_path(&note_a);
     let new_a_id = app.editor.active().unwrap().id;
     assert_ne!(new_a_id, old_a_id);
     assert!((app.preview.markdown.scroll() - 180.0).abs() < 1.0);
-    assert!(app.preview.markdown.property_collapsed.contains(&new_a_id));
+    assert!(app.preview.markdown.property_expanded.contains(&new_a_id));
     assert!(matches!(
         app.preview.markdown.images.get(&canon_pic),
         Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()

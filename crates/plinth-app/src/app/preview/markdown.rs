@@ -112,8 +112,9 @@ pub(crate) struct MarkdownPreview {
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
     pub(crate) property_layout_dirty: bool,
-    pub(crate) property_collapsed: HashSet<DocumentId>,
-    pub(crate) path_property_collapsed: HashSet<PathBuf>,
+    /// 展开了属性面板的文档；属性面板默认收起。
+    pub(crate) property_expanded: HashSet<DocumentId>,
+    pub(crate) path_property_expanded: HashSet<PathBuf>,
     pub(crate) property_source: HashSet<DocumentId>,
     pub(crate) imported_property_types: properties::ImportedTypes,
     /// 排版缓存，见 `plinth_typeset::Memo`。
@@ -296,8 +297,8 @@ impl Default for MarkdownPreview {
             scrolls: HashMap::new(),
             path_scrolls: HashMap::new(),
             property_layout_dirty: false,
-            property_collapsed: HashSet::new(),
-            path_property_collapsed: HashSet::new(),
+            property_expanded: HashSet::new(),
+            path_property_expanded: HashSet::new(),
             property_source: HashSet::new(),
             imported_property_types: properties::ImportedTypes::default(),
             last_table: None,
@@ -364,7 +365,7 @@ impl MarkdownPreview {
         self.link_sources
             .retain(|target, source| *target != id && *source != id);
         self.scrolls.remove(&id);
-        self.property_collapsed.remove(&id);
+        self.property_expanded.remove(&id);
         self.property_source.remove(&id);
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
@@ -503,8 +504,8 @@ impl MarkdownPreview {
             {
                 self.scrolls.insert(id, saved);
             }
-            if self.path_property_collapsed.contains(new_path) {
-                self.property_collapsed.insert(id);
+            if self.path_property_expanded.contains(new_path) {
+                self.property_expanded.insert(id);
             }
             if let Some(pos) = self.recent_memos.iter().position(|(p, _)| p == new_path)
                 && let Some((_, memo)) = self.recent_memos.remove(pos)
