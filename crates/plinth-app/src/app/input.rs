@@ -252,6 +252,10 @@ impl App {
             GoForward => self.navigate(true),
             Settings => self.open_settings(),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
+            #[cfg(not(target_arch = "wasm32"))]
+            Zhihu => self.open_zhihu_prompt(),
+            #[cfg(target_arch = "wasm32")]
+            Zhihu => return false,
             KeyboardShortcuts => self.open_settings_page(Some(SettingsPage::Keys)),
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,

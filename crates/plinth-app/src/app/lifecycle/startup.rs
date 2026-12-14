@@ -65,6 +65,8 @@ impl App {
             sync_profiles: plinth_config::sync::SyncProfiles::load(),
             #[cfg(not(target_arch = "wasm32"))]
             git_sync: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            zhihu: Default::default(),
             theme_choice,
             state: State::default(),
             backup: backup::BackupState::default(),

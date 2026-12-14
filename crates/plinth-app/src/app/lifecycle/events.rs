@@ -512,6 +512,8 @@ impl App {
             | UserEvent::Wrapped) => self.finished(done),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::GitSynced => self.finished(UserEvent::GitSynced),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::Zhihu => self.finished(UserEvent::Zhihu),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::ReloadFiles(files) => self.reload_files(files),
             UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),

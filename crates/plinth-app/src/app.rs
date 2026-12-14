@@ -27,6 +27,8 @@ pub(crate) mod tickets;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_host;
 pub(crate) mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
+mod zhihu;
 
 pub use animation::Clock;
 use animation::{
@@ -274,6 +276,9 @@ pub enum UserEvent {
     /// 后台 Git 同步已结束。
     #[cfg(not(target_arch = "wasm32"))]
     GitSynced,
+    /// 后台取回了知乎内容，或收藏到本地已结束。
+    #[cfg(not(target_arch = "wasm32"))]
+    Zhihu,
     /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
     ReplaceAllConfirmed(usize),
 }
@@ -283,6 +288,9 @@ pub enum UserEvent {
 pub enum PromptKind {
     /// 跳转到行（`⌃G`）。
     GoTo,
+    /// 知乎：链接、搜索关键词，留空为热榜。
+    #[cfg(not(target_arch = "wasm32"))]
+    Zhihu,
 }
 
 impl App {
@@ -734,6 +742,9 @@ pub struct App {
     /// 在后台进行的 Git 同步。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) git_sync: sync::GitSyncJob,
+    /// 知乎阅读标签与后台请求。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) zhihu: zhihu::Zhihu,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -946,6 +957,8 @@ impl App {
             UserEvent::Wrapped => self.poll_wraps(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::GitSynced => self.poll_git_sync(),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::Zhihu => self.poll_zhihu(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

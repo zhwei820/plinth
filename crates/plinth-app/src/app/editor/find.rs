@@ -571,6 +571,8 @@ impl App {
         self.focus = Focus::Editor;
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
+            #[cfg(not(target_arch = "wasm32"))]
+            PromptKind::Zhihu => self.submit_zhihu(&input),
         }
         self.relayout();
         self.request_redraw();

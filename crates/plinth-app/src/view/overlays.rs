@@ -236,6 +236,12 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                     t!("workspace-goto-total", count = total),
                 )
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::app::PromptKind::Zhihu => (
+                t!("zhihu-prompt-title"),
+                t!("zhihu-prompt-placeholder"),
+                t!("zhihu-prompt-hint").to_owned(),
+            ),
         };
         // 右侧的说明最多占一半宽度，保证输入框留有空间。
         let (size, max) = (app.fonts.ui_small, bar.w / 2.0);

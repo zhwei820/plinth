@@ -215,6 +215,10 @@ impl App {
     }
 
     pub(super) fn open_markdown_link_target(&mut self, url: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.zhihu_link(url) {
+            return;
+        }
         if let Some(target) = url.strip_prefix(WIKI_TARGET) {
             self.open_wiki(target);
             return;

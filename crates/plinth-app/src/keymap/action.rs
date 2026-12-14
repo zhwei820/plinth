@@ -20,6 +20,8 @@ pub enum Action {
     GoForward,
     Settings,
     ReleaseNotes,
+    /// 打开知乎：热榜、链接或搜索。
+    Zhihu,
     KeyboardShortcuts,
     RecordKeys,
 
@@ -362,6 +364,7 @@ impl Action {
             GoForward => t!("cmd-go-forward"),
             Settings => t!("cmd-settings"),
             ReleaseNotes => t!("cmd-release-notes"),
+            Zhihu => t!("cmd-zhihu"),
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
@@ -632,6 +635,7 @@ impl Action {
             | GoForward
             | Settings
             | ReleaseNotes
+            | Zhihu
             | KeyboardShortcuts
             | RecordKeys
             | InstallShellCommand
@@ -1008,6 +1012,7 @@ impl Action {
                 | Action::ImportMarkdownFolder
                 | Action::ExportDocx
                 | Action::SyncWorkspace
+                | Action::Zhihu
         )
     }
 
@@ -1111,6 +1116,7 @@ pub const ACTIONS: &[Action] = {
         ExportMarkdown,
         ExportDocx,
         SyncWorkspace,
+        Zhihu,
         CloseTab,
         CloseOtherTabs,
         CloseAllTabs,

@@ -64,6 +64,7 @@ impl App {
                     !cfg!(target_arch = "wasm32")
                 }
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
+                Zhihu => !cfg!(target_arch = "wasm32"),
                 Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
                 ReopenClosed => !self.history.closed.is_empty(),
