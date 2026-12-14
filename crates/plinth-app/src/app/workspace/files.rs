@@ -91,7 +91,7 @@ pub enum PlaceholderAction {
     QuickOpen,
     /// 空标签页上浏览笔记库主页。
     BrowseLibrary,
-    /// 空标签页上打开知乎（热榜、链接或搜索）。
+    /// 空标签页上打开知乎（推荐、链接或搜索）。
     Zhihu,
     /// 加密文件输入密码。
     Unlock,

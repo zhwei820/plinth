@@ -12,7 +12,7 @@ pub(crate) const SCHEME: &str = "plinth-zhihu:";
 /// 标签标题。
 pub(crate) fn title(page: &Page) -> String {
     match page {
-        Page::Hot(_) => t!("zhihu-hot-title").to_owned(),
+        Page::Recommend { .. } => t!("zhihu-recommend-title").to_owned(),
         Page::Search { query, .. } => t!("zhihu-search-title", query = query.as_str()),
         Page::Question { question, .. } => question.title.clone(),
         Page::Single(item) => item.title.clone(),
@@ -23,55 +23,16 @@ pub(crate) fn title(page: &Page) -> String {
 pub(crate) fn render(page: &Page) -> String {
     let mut out = String::new();
     match page {
-        Page::Hot(items) => {
-            out.push_str(&format!("# {}\n\n", t!("zhihu-hot-title")));
-            for (n, item) in items.iter().enumerate() {
-                out.push_str(&format!(
-                    "{}. **[{}]({})**",
-                    n + 1,
-                    inline(&item.title),
-                    destination(&item.url())
-                ));
-                if !item.hot.is_empty() {
-                    out.push_str(&format!(" · {}", inline(&item.hot)));
-                }
-                out.push('\n');
-                if !item.excerpt.is_empty() {
-                    out.push_str(&format!("   {}\n", inline(&excerpt(&item.excerpt))));
-                }
-                out.push('\n');
-            }
+        Page::Recommend { items, .. } => {
+            out.push_str(&format!("# {}\n\n", t!("zhihu-recommend-title")));
+            push_list(&mut out, items);
         }
         Page::Search { query, items, .. } => {
             out.push_str(&format!(
                 "# {}\n\n",
                 inline(&t!("zhihu-search-title", query = query.as_str()))
             ));
-            if items.is_empty() {
-                out.push_str(&format!("{}\n\n", t!("zhihu-empty")));
-            }
-            for item in items {
-                out.push_str(&format!(
-                    "- **[{}]({})** · {}",
-                    inline(&item.title),
-                    destination(&item.url()),
-                    kind_label(item.kind)
-                ));
-                if let Some(author) = &item.author {
-                    out.push_str(&format!(" · {}", inline(&author.name)));
-                }
-                if item.voteup > 0 {
-                    out.push_str(&format!(
-                        " · {}",
-                        t!("zhihu-voteup", count = item.voteup.to_string())
-                    ));
-                }
-                out.push('\n');
-                if !item.excerpt.is_empty() {
-                    out.push_str(&format!("  {}\n", inline(&excerpt(&item.excerpt))));
-                }
-                out.push('\n');
-            }
+            push_list(&mut out, items);
         }
         Page::Question {
             question, answers, ..
@@ -132,6 +93,35 @@ pub(crate) fn render(page: &Page) -> String {
         ));
     }
     out
+}
+
+/// 回答、文章的列表（推荐、搜索结果）；空时说明没有内容。
+fn push_list(out: &mut String, items: &[Item]) {
+    if items.is_empty() {
+        out.push_str(&format!("{}\n\n", t!("zhihu-empty")));
+    }
+    for item in items {
+        out.push_str(&format!(
+            "- **[{}]({})** · {}",
+            inline(&item.title),
+            destination(&item.url()),
+            kind_label(item.kind)
+        ));
+        if let Some(author) = &item.author {
+            out.push_str(&format!(" · {}", inline(&author.name)));
+        }
+        if item.voteup > 0 {
+            out.push_str(&format!(
+                " · {}",
+                t!("zhihu-voteup", count = item.voteup.to_string())
+            ));
+        }
+        out.push('\n');
+        if !item.excerpt.is_empty() {
+            out.push_str(&format!("  {}\n", inline(&excerpt(&item.excerpt))));
+        }
+        out.push('\n');
+    }
 }
 
 /// 加载失败时显示的内容，带重试链接。

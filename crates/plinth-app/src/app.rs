@@ -288,7 +288,7 @@ pub enum UserEvent {
 pub enum PromptKind {
     /// 跳转到行（`⌃G`）。
     GoTo,
-    /// 知乎：链接、搜索关键词，留空为热榜。
+    /// 知乎：链接、搜索关键词，留空为首页推荐。
     #[cfg(not(target_arch = "wasm32"))]
     Zhihu,
 }

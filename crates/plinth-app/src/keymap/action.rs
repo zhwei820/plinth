@@ -20,7 +20,7 @@ pub enum Action {
     GoForward,
     Settings,
     ReleaseNotes,
-    /// 打开知乎：热榜、链接或搜索。
+    /// 打开知乎：推荐、链接或搜索。
     Zhihu,
     KeyboardShortcuts,
     RecordKeys,

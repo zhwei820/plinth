@@ -44,7 +44,7 @@ impl Kind {
 /// 一个知乎标签显示的内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
-    Hot,
+    Recommend,
     Search(String),
     Question(String),
     Answer(String),
@@ -52,11 +52,11 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// 输入条中的输入：空白为热榜，知乎链接打开对应内容，其余按关键词搜索。
+    /// 输入条中的输入：空白为首页推荐，知乎链接打开对应内容，其余按关键词搜索。
     pub(crate) fn from_input(input: &str) -> Self {
         let input = input.trim();
         if input.is_empty() {
-            return Self::Hot;
+            return Self::Recommend;
         }
         Self::from_url(input).unwrap_or_else(|| Self::Search(input.to_owned()))
     }
@@ -105,8 +105,6 @@ pub(crate) struct Item {
     pub comments: i64,
     /// 创建时间（Unix 秒），没有时为 0。
     pub created: i64,
-    /// 热榜的热度说明。
-    pub hot: String,
 }
 
 impl Item {
@@ -150,24 +148,6 @@ impl Item {
                 .map(number)
                 .find(|n| *n > 0)
                 .unwrap_or(0),
-            hot: String::new(),
-        })
-    }
-
-    fn from_hot(json: &Value) -> Option<Self> {
-        let target = &json["target"];
-        target.is_object().then(|| Self {
-            kind: Kind::Question,
-            id: text(&target["id"]),
-            title: strip_tags(&text(&target["title"])),
-            excerpt: strip_tags(&text(&target["excerpt"])),
-            content: None,
-            author: None,
-            question_id: None,
-            voteup: 0,
-            comments: number(&target["answer_count"]),
-            created: 0,
-            hot: text(&json["detail_text"]),
         })
     }
 }
@@ -185,7 +165,11 @@ pub(crate) struct Question {
 /// 取回的一页内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Page {
-    Hot(Vec<Item>),
+    /// 首页推荐。
+    Recommend {
+        items: Vec<Item>,
+        next: Option<String>,
+    },
     Search {
         query: String,
         items: Vec<Item>,
@@ -203,8 +187,10 @@ pub(crate) enum Page {
 impl Page {
     pub(crate) fn next(&self) -> Option<&str> {
         match self {
-            Self::Search { next, .. } | Self::Question { next, .. } => next.as_deref(),
-            Self::Hot(_) | Self::Single(_) => None,
+            Self::Recommend { next, .. }
+            | Self::Search { next, .. }
+            | Self::Question { next, .. } => next.as_deref(),
+            Self::Single(_) => None,
         }
     }
 
@@ -251,11 +237,12 @@ pub(crate) fn read_cookie() -> Result<String, String> {
 pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result<Page, String> {
     let get = |url: &str| get_json(url, cookie);
     match target {
-        Target::Hot => {
-            let data = get(&format!(
-                "{WWW}/api/v3/feed/topstory/hot-lists/total?limit=50&desktop=true"
-            ))?;
-            Ok(Page::Hot(list(&data).filter_map(Item::from_hot).collect()))
+        Target::Recommend => {
+            let url = next.map_or_else(
+                || format!("{WWW}/api/v3/feed/topstory/recommend?desktop=true&limit=10&action=down&page_number=1"),
+                str::to_owned,
+            );
+            Ok(recommend_page(&get(&url)?))
         }
         Target::Search(query) => {
             let url = next.map_or_else(
@@ -326,6 +313,16 @@ pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result
                 .map(Page::Single)
                 .ok_or_else(|| t!("zhihu-unexpected").to_owned())
         }
+    }
+}
+
+/// 首页推荐接口的应答。广告等不是回答、文章的条目没有可识别的 `target.type`，被滤掉。
+pub(crate) fn recommend_page(data: &Value) -> Page {
+    Page::Recommend {
+        items: list(data)
+            .filter_map(|e| Item::from_json(&e["target"]))
+            .collect(),
+        next: next_page(data),
     }
 }
 

@@ -16,7 +16,7 @@ impl Action {
             GoForward => "Go Forward",
             Settings => "Settings",
             ReleaseNotes => "Release Notes",
-            Zhihu => "Zhihu: Hot List, Link or Search",
+            Zhihu => "Zhihu: Recommended, Link or Search",
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewFile => "New File",

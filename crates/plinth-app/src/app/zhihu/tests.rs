@@ -21,7 +21,7 @@ fn answer() -> Item {
 
 #[test]
 fn targets_come_from_links_or_search_words() {
-    assert_eq!(Target::from_input("  "), Target::Hot);
+    assert_eq!(Target::from_input("  "), Target::Recommend);
     assert_eq!(
         Target::from_input("https://www.zhihu.com/question/123/answer/456?utm=x"),
         Target::Answer("456".into())
@@ -167,6 +167,41 @@ fn failed_searches_link_to_the_browser() {
         text.contains("https://www.zhihu.com/search?type=content&q=a%20b"),
         "{text}"
     );
-    let text = page::failure(&Target::Hot, "x");
+    let text = page::failure(&Target::Recommend, "x");
     assert!(!text.contains("zhihu.com/search"), "{text}");
+}
+
+#[test]
+fn recommendations_list_answers_and_articles_and_page_on() {
+    let data = json!({
+        "data": [
+            {"type": "feed", "target": {
+                "type": "answer", "id": 1, "excerpt": "摘要",
+                "question": {"id": 9, "title": "问题一"},
+                "author": {"name": "张三"}, "voteup_count": 12
+            }},
+            {"type": "feed_advert", "target": {}},
+            {"type": "feed", "target": {"type": "article", "id": 2, "title": "文章二"}}
+        ],
+        "paging": {"is_end": false, "next": "https://www.zhihu.com/api/v3/feed/topstory/recommend?page_number=2"}
+    });
+    let page = api::recommend_page(&data);
+    let Page::Recommend { items, .. } = &page else {
+        panic!("{page:?}");
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        page.next(),
+        Some("https://www.zhihu.com/api/v3/feed/topstory/recommend?page_number=2")
+    );
+    let text = page::render(&page);
+    assert!(
+        text.contains("[问题一](https://www.zhihu.com/question/9/answer/1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[文章二](https://zhuanlan.zhihu.com/p/2)"),
+        "{text}"
+    );
+    assert!(text.contains("plinth-zhihu:next"), "{text}");
 }
