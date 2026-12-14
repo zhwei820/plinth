@@ -223,7 +223,7 @@ fn list_items_expand_in_place() {
     let page = api::recommend_page(&data);
     let folded = page::render(&page, &Default::default());
     assert!(
-        folded.contains("  摘要\n\n  [展开全文 ▾](plinth-zhihu:expand/answer/1) · "),
+        folded.contains("\n摘要\n\n<small>[展开全文 ▾](plinth-zhihu:expand/answer/1) · "),
         "{folded}"
     );
     assert!(!folded.contains("第二段"), "{folded}");
@@ -231,9 +231,9 @@ fn list_items_expand_in_place() {
     let mut view = page::View::default();
     view.expanded.insert(page::key(Kind::Answer, "1"));
     let text = page::render(&page, &view);
-    assert!(text.contains("\n  第一段\n\n  第二段\n"), "{text}");
+    assert!(text.contains("\n第一段\n\n第二段\n"), "{text}");
     assert!(
-        text.contains("\n  [收起 ▴](plinth-zhihu:fold/answer/1) · "),
+        text.contains("\n<small>[收起 ▴](plinth-zhihu:fold/answer/1) · "),
         "{text}"
     );
     assert!(text.contains("plinth-zhihu:save/answer/1"), "{text}");
@@ -295,10 +295,10 @@ fn answers_offer_votes_and_comments() {
         text.contains("[写评论](plinth-zhihu:comment/answer/1)"),
         "{text}"
     );
-    assert!(text.contains("  - **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n    第一条\n    第二行\n"), "{text}");
-    assert!(text.contains("    - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n      回复\\[捂脸\\]\n"), "{text}");
+    assert!(text.contains("\n- **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n  第一条\n  第二行\n"), "{text}");
+    assert!(text.contains("\n  - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n    回复\\[捂脸\\]\n"), "{text}");
     assert!(
-        text.contains("  - [共 4 条回复](plinth-zhihu:replies/answer/1/11)\n"),
+        text.contains("\n  - [共 4 条回复](plinth-zhihu:replies/answer/1/11)\n"),
         "{text}"
     );
     assert!(
@@ -320,7 +320,7 @@ fn answers_offer_votes_and_comments() {
     );
     let text = page::render(&page, &view);
     assert!(
-        text.contains("  - [更多回复](plinth-zhihu:replies/answer/1/11)\n"),
+        text.contains("\n  - [更多回复](plinth-zhihu:replies/answer/1/11)\n"),
         "{text}"
     );
     assert!(!text.contains("共 4 条回复"), "{text}");
@@ -384,4 +384,99 @@ fn closed_tab_comes_back_on_blank_open() {
     assert!(tab.view.expanded.contains("answer/456"));
     assert_eq!(app.preview.markdown.scroll_of(doc.id), Some(120.0));
     assert!(app.zhihu.closed.is_none());
+}
+
+#[test]
+fn prefetched_next_page_shows_without_waiting() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    let first = Page::Recommend {
+        items: vec![answer()],
+        next: Some("https://www.zhihu.com/api/v3/feed/topstory/recommend?page=2".into()),
+    };
+    let mut second_item = answer();
+    second_item.id = "789".into();
+    let second = Page::Recommend {
+        items: vec![second_item],
+        next: None,
+    };
+    let index = app
+        .editor
+        .open_reading("推荐", plinth_editor::Reading::Loading);
+    let id = app.editor.documents[index].id;
+    app.zhihu.tabs.insert(
+        id,
+        super::Tab {
+            target: Target::Recommend,
+            page: Some(first),
+            at: None,
+            view: page::View::default(),
+            prefetch: Some(super::Prefetch {
+                at: "https://www.zhihu.com/api/v3/feed/topstory/recommend?page=2".into(),
+                page: Some(Ok(second)),
+                wanted: false,
+            }),
+        },
+    );
+    app.activate_tab(index);
+
+    app.zhihu_op(id, "next");
+    let tab = &app.zhihu.tabs[&id];
+    assert!(matches!(&tab.page, Some(Page::Recommend { items, .. }) if items[0].id == "789"));
+    assert_eq!(
+        tab.at.as_deref(),
+        Some("https://www.zhihu.com/api/v3/feed/topstory/recommend?page=2")
+    );
+    // 第二页没有下一页：不再提前取。
+    assert!(tab.prefetch.is_none());
+}
+
+fn sample_list() -> Page {
+    let mut items = Vec::new();
+    for (i, (title, name, headline)) in [
+        (
+            "如何评价 OpenAI 提出「算术张量几何」？",
+            "谢凝",
+            "数学博士 · 算术几何",
+        ),
+        (
+            "为什么大城市的年轻人越来越喜欢独居？",
+            "桔大",
+            "社会学研究者",
+        ),
+        ("Rust 好学吗？", "张三", "写代码的"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut item = answer();
+        item.id = format!("{}", 100 + i);
+        item.title = title.into();
+        item.author = Some(api::Author {
+            name: name.into(),
+            headline: headline.into(),
+        });
+        item.excerpt = "在我看来，这次真正值得关注的突破，在于算术张量几何中的阿代尔比较定理。张量渐近谱、欧氏凸几何、阿代尔理论和算术高度，都是已有的数学知识。".into();
+        items.push(item);
+    }
+    Page::Recommend {
+        items,
+        next: Some("https://x".into()),
+    }
+}
+
+#[test]
+fn zhihu_pages_look() {
+    for (name, page) in [
+        ("zhihu-recommend", sample_list()),
+        ("zhihu-answer", Page::Single(answer())),
+    ] {
+        let mut app = crate::app::snapshot::blank_app(true);
+        let text = page::render(&page, &page::View::default());
+        let index = app.editor.open_reading(
+            &page::title(&page),
+            plinth_editor::Reading::Ready(text.into()),
+        );
+        app.activate_tab(index);
+        crate::app::snapshot::shoot(&mut app, name);
+    }
 }

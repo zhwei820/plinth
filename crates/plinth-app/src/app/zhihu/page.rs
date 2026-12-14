@@ -72,7 +72,7 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
             out.push_str(&format!("# {}\n\n", inline(&question.title)));
             if question.answers > 0 || question.followers > 0 {
                 out.push_str(&format!(
-                    "> {}\n\n",
+                    "<small>{}</small>\n\n",
                     t!(
                         "zhihu-question-stats",
                         answers = question.answers.to_string(),
@@ -90,7 +90,7 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
             }
             for answer in answers {
                 out.push_str("---\n\n");
-                out.push_str(&format!("## {}\n\n", inline(&author_name(answer))));
+                out.push_str(&byline(answer, false));
                 out.push_str(&html_to_markdown(answer.content.as_deref().unwrap_or("")));
                 out.push_str("\n\n");
                 out.push_str(&actions(answer, view, None));
@@ -98,24 +98,24 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
         }
         Page::Single(item) => {
             out.push_str(&format!("# {}\n\n", inline(&item.title)));
-            out.push_str(&format!("**{}**", inline(&author_name(item))));
-            if let Some(headline) = item.author.as_ref().map(|a| &a.headline)
-                && !headline.is_empty()
-            {
-                out.push_str(&format!(" · {}", inline(&one_line(headline))));
-            }
-            out.push_str("\n\n");
+            // 作者、日期和全部回答放在一行引用里，和正文隔开。
+            let mut meta = Vec::new();
             if item.created > 0 {
-                out.push_str(&format!("{}\n\n", date(item.created)));
+                meta.push(date(item.created));
             }
             if let (Kind::Answer, Some(q)) = (item.kind, &item.question_id) {
-                out.push_str(&format!(
-                    "[{}]({})\n\n",
+                meta.push(format!(
+                    "[{}]({})",
                     t!("zhihu-all-answers"),
                     destination(&format!("https://www.zhihu.com/question/{q}"))
                 ));
             }
-            out.push_str("---\n\n");
+            let mut line = byline(item, true).trim_end().to_owned();
+            if !meta.is_empty() {
+                let at = line.len() - "</small>".len();
+                line.insert_str(at, &format!(" · {}", meta.join(" · ")));
+            }
+            out.push_str(&format!("> {line}\n\n"));
             out.push_str(&html_to_markdown(item.content.as_deref().unwrap_or("")));
             out.push_str("\n\n");
             out.push_str(&actions(item, view, None));
@@ -155,17 +155,16 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
     if items.is_empty() {
         out.push_str(&format!("{}\n\n", t!("zhihu-empty")));
     }
-    for item in items {
-        out.push_str(&format!(
-            "- **[{}]({})** · {}",
-            inline(&item.title),
-            destination(&item.url()),
-            kind_label(item.kind)
-        ));
-        if let Some(author) = &item.author {
-            out.push_str(&format!(" · {}", inline(&author.name)));
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str("---\n\n");
         }
-        out.push('\n');
+        out.push_str(&format!(
+            "### [{}]({})\n\n",
+            inline(&item.title),
+            destination(&item.url())
+        ));
+        out.push_str(&byline(item, true));
         let key = key(item.kind, &item.id);
         let expanded = item.content.is_some() && view.expanded.contains(&key);
         let mut body = String::new();
@@ -181,15 +180,26 @@ fn push_list(out: &mut String, items: &[Item], view: &View) {
         }
         let toggle = item.content.is_some().then_some(expanded);
         body.push_str(&actions(item, view, toggle));
-        for line in body.lines() {
-            if !line.is_empty() {
-                out.push_str("  ");
-                out.push_str(line);
-            }
-            out.push('\n');
-        }
-        out.push('\n');
+        out.push_str(&body);
     }
+}
+
+/// 作者一行：小字的作者名（加粗）、签名，`kind` 时前面带类型标签。
+fn byline(item: &Item, kind: bool) -> String {
+    let mut parts = Vec::new();
+    if kind {
+        parts.push(format!(
+            "<mark>&nbsp;{}&nbsp;</mark>",
+            kind_label(item.kind)
+        ));
+    }
+    parts.push(format!("**{}**", inline(&author_name(item))));
+    if let Some(headline) = item.author.as_ref().map(|a| one_line(&a.headline))
+        && !headline.is_empty()
+    {
+        parts.push(inline(&headline));
+    }
+    format!("<small>{}</small>\n\n", parts.join(" · "))
 }
 
 /// 一篇内容下的操作：`toggle` 为列表项能否展开（`Some(是否已展开)`）时最左边是「展开全文」
@@ -233,7 +243,7 @@ fn actions(item: &Item, view: &View, toggle: Option<bool>) -> String {
     if item.content.is_some() {
         parts.push(format!("[{}]({SCHEME}save/{key})", t!("zhihu-save")));
     }
-    let mut out = format!("{}\n\n", parts.join(" · "));
+    let mut out = format!("<small>{}</small>\n\n", parts.join(" · "));
     if let Some(open) = open {
         out.push_str(&comments_block(&key, open));
     }
