@@ -310,6 +310,16 @@ pub(crate) fn comments(
     Ok(comments_page(&data))
 }
 
+/// 取回评论 `comment` 下的楼中楼：`next` 为下一页地址，`None` 时取第一页。
+pub(crate) fn replies(comment: &str, next: Option<&str>, cookie: &str) -> Result<Comments, String> {
+    let url = next.map_or_else(
+        || format!("{WWW}/api/v4/comment_v5/comment/{comment}/child_comment?order_by=ts&limit=20"),
+        str::to_owned,
+    );
+    let data = get_json(&url, cookie)?;
+    Ok(comments_page(&data))
+}
+
 /// 评论接口的应答。
 pub(crate) fn comments_page(data: &Value) -> Comments {
     Comments {

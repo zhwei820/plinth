@@ -226,7 +226,10 @@ fn list_items_expand_in_place() {
     view.expanded.insert(page::key(Kind::Answer, "1"));
     let text = page::render(&page, &view);
     assert!(text.contains("\n  第一段\n\n  第二段\n"), "{text}");
-    assert!(text.contains("\n  [收起 ▴](plinth-zhihu:fold/answer/1) · "), "{text}");
+    assert!(
+        text.contains("\n  [收起 ▴](plinth-zhihu:fold/answer/1) · "),
+        "{text}"
+    );
     assert!(text.contains("plinth-zhihu:save/answer/1"), "{text}");
     assert!(page.find(Kind::Answer, "1").is_some());
 }
@@ -288,11 +291,42 @@ fn answers_offer_votes_and_comments() {
     );
     assert!(text.contains("  - **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n    第一条\n    第二行\n"), "{text}");
     assert!(text.contains("    - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n      回复\\[捂脸\\]\n"), "{text}");
-    assert!(text.contains("共 4 条回复"), "{text}");
+    assert!(
+        text.contains("  - [共 4 条回复](plinth-zhihu:replies/answer/1/11)\n"),
+        "{text}"
+    );
     assert!(
         text.contains("[更多评论](plinth-zhihu:more-comments/answer/1)"),
         "{text}"
     );
+
+    // 取回过楼中楼：有下一页时是「更多回复」，取完了就不再显示。
+    let open = view.comments.get_mut("answer/1").unwrap();
+    open.replies.insert(
+        "11".into(),
+        page::RepliesView {
+            fetched: true,
+            next: Some(
+                "https://www.zhihu.com/api/v4/comment_v5/comment/11/child_comment?offset=y".into(),
+            ),
+            ..Default::default()
+        },
+    );
+    let text = page::render(&page, &view);
+    assert!(
+        text.contains("  - [更多回复](plinth-zhihu:replies/answer/1/11)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("共 4 条回复"), "{text}");
+    view.comments
+        .get_mut("answer/1")
+        .unwrap()
+        .replies
+        .get_mut("11")
+        .unwrap()
+        .next = None;
+    let text = page::render(&page, &view);
+    assert!(!text.contains("replies/answer/1/11"), "{text}");
     assert_eq!(page::parse_key("answer/1"), Some((Kind::Answer, "1")));
     assert_eq!(page::parse_key("answer/1/2"), None);
 }

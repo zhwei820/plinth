@@ -9,7 +9,8 @@ use super::api::{Comment, Comments, Item, Kind, Page, Target};
 
 /// 页面内操作链接的前缀，后接操作：`next`、`reload`；对一篇内容（`<key>` 见 [`key`]）的
 /// `save/<key>`、`expand/<key>`、`fold/<key>`、`vote/<key>/<投票>`、`comments/<key>`（展开、收起
-/// 评论）、`more-comments/<key>`、`comment/<key>`、`comment/<key>/<评论 id>`（写评论、回复）。
+/// 评论）、`more-comments/<key>`、`comment/<key>`、`comment/<key>/<评论 id>`（写评论、回复）、
+/// `replies/<key>/<评论 id>`（取回楼中楼，第一页或下一页）。
 pub(crate) const SCHEME: &str = "plinth-zhihu:";
 
 /// 页面上随操作变化的部分：展开了全文、打开了评论的条目（键见 [`key`]）。
@@ -24,6 +25,18 @@ pub(crate) struct View {
 pub(crate) struct CommentsView {
     pub comments: Comments,
     /// 正在取回（第一页或下一页）。
+    pub loading: bool,
+    pub error: Option<String>,
+    /// 取回过楼中楼的评论，键为评论 id。
+    pub replies: HashMap<String, RepliesView>,
+}
+
+/// 一条评论单独取回的楼中楼。
+#[derive(Debug, Default)]
+pub(crate) struct RepliesView {
+    /// 取回过至少一页：之后 `Comment::replies` 是取回的内容，不再是评论接口附带的前几条。
+    pub fetched: bool,
+    pub next: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -240,14 +253,8 @@ fn comments_block(key: &str, view: &CommentsView) -> String {
         for reply in &comment.replies {
             push_comment(&mut out, key, reply, "  ");
         }
-        if comment.reply_count > comment.replies.len() as i64 {
-            out.push_str(&format!(
-                "  - {}\n",
-                t!(
-                    "zhihu-comment-more-replies",
-                    count = comment.reply_count.to_string()
-                )
-            ));
+        if let Some(line) = replies_line(key, comment, view.replies.get(&comment.id)) {
+            out.push_str(&format!("  - {line}\n"));
         }
     }
     if !c.items.is_empty() {
@@ -270,6 +277,31 @@ fn comments_block(key: &str, view: &CommentsView) -> String {
         out.push_str(&format!("{}\n\n", t!("zhihu-comments-empty")));
     }
     out
+}
+
+/// 楼中楼下面的一行：没取回过且还有没带回的是「共 N 条回复」，取回过且有下一页是「更多回复」，
+/// 以及取回中、失败重试；都不需要时为 `None`。
+fn replies_line(key: &str, comment: &Comment, view: Option<&RepliesView>) -> Option<String> {
+    let link = format!("{SCHEME}replies/{key}/{}", comment.id);
+    match view {
+        Some(v) if v.loading => Some(t!("zhihu-replies-loading").to_owned()),
+        Some(v) if v.error.is_some() => Some(format!(
+            "{} · [{}]({link})",
+            inline(v.error.as_deref().unwrap_or_default()),
+            t!("zhihu-retry")
+        )),
+        Some(v) if v.fetched => v
+            .next
+            .is_some()
+            .then(|| format!("[{}]({link})", t!("zhihu-replies-more"))),
+        _ => (comment.reply_count > comment.replies.len() as i64).then(|| {
+            let label = t!(
+                "zhihu-comment-more-replies",
+                count = comment.reply_count.to_string()
+            );
+            format!("[{label}]({link})")
+        }),
+    }
 }
 
 /// 一条评论：作者（楼中楼带回复对象）、赞数、日期、「回复」，下一行是内容。

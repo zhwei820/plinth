@@ -40,6 +40,14 @@ enum Done {
         more: bool,
         result: Result<api::Comments, String>,
     },
+    Replies {
+        doc: DocumentId,
+        key: String,
+        comment: String,
+        /// 是下一页，接在已取回的楼中楼后面。
+        more: bool,
+        result: Result<api::Comments, String>,
+    },
     Posted {
         doc: DocumentId,
         key: String,
@@ -225,8 +233,48 @@ impl App {
                     Ok(page) => {
                         open.comments = page;
                         open.error = None;
+                        open.replies.clear();
                     }
                     Err(error) => open.error = Some(error),
+                }
+                self.rerender_zhihu(doc);
+            }
+            Done::Replies {
+                doc,
+                key,
+                comment,
+                more,
+                result,
+            } => {
+                let Some(open) = self
+                    .zhihu
+                    .tabs
+                    .get_mut(&doc)
+                    .and_then(|tab| tab.view.comments.get_mut(&key))
+                else {
+                    return;
+                };
+                let Some(state) = open.replies.get_mut(&comment) else {
+                    // 取回前评论已重新加载。
+                    return;
+                };
+                state.loading = false;
+                match result {
+                    Ok(page) => {
+                        if let Some(target) =
+                            open.comments.items.iter_mut().find(|c| c.id == comment)
+                        {
+                            if more {
+                                target.replies.extend(page.items);
+                            } else {
+                                target.replies = page.items;
+                            }
+                        }
+                        state.fetched = true;
+                        state.next = page.next;
+                        state.error = None;
+                    }
+                    Err(error) => state.error = Some(error),
                 }
                 self.rerender_zhihu(doc);
             }
@@ -306,6 +354,45 @@ impl App {
         self.rerender_zhihu(doc);
     }
 
+    /// 在后台取回 `key` 下评论 `comment` 的楼中楼：取回过且有下一页时取下一页接在后面，否则取第一页。
+    fn load_replies(&mut self, doc: DocumentId, key: &str, comment: &str) {
+        let Some(open) = self
+            .zhihu
+            .tabs
+            .get_mut(&doc)
+            .and_then(|tab| tab.view.comments.get_mut(key))
+        else {
+            return;
+        };
+        let state = open.replies.entry(comment.to_owned()).or_default();
+        if state.loading {
+            return;
+        }
+        let next = if state.fetched {
+            state.next.clone()
+        } else {
+            None
+        };
+        if state.fetched && next.is_none() && state.error.is_none() {
+            return;
+        }
+        let more = next.is_some();
+        state.loading = true;
+        state.error = None;
+        let (key, comment) = (key.to_owned(), comment.to_owned());
+        self.zhihu_request(move |cookie| {
+            let result = cookie.and_then(|cookie| api::replies(&comment, next.as_deref(), &cookie));
+            Done::Replies {
+                doc,
+                key,
+                comment,
+                more,
+                result,
+            }
+        });
+        self.rerender_zhihu(doc);
+    }
+
     /// 当前标签是不是知乎标签。
     fn active_zhihu(&self) -> Option<DocumentId> {
         let id = self.editor.active()?.id;
@@ -366,6 +453,13 @@ impl App {
                 }
             }
             "more-comments" => self.load_comments(id, rest, true),
+            "replies" => {
+                // `replies/<kind>/<id>/<评论 id>`。
+                if let Some((key, comment)) = rest.rsplit_once('/') {
+                    let (key, comment) = (key.to_owned(), comment.to_owned());
+                    self.load_replies(id, &key, &comment);
+                }
+            }
             "comment" => {
                 // `comment/<kind>/<id>` 或 `comment/<kind>/<id>/<评论 id>`。
                 let mut parts = rest.splitn(3, '/');
