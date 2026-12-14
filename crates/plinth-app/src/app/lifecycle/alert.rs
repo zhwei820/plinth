@@ -15,6 +15,8 @@ use super::*;
 pub(crate) enum AlertKey {
     /// Esc：「取消」。
     Escape,
+    /// ↩：危险操作的默认按钮也按 ↩ 触发。macOS 的系统提示框不给红字按钮 ↩，需要明确指定。
+    Return,
     /// ⌘ 加此字母（其他平台是 Ctrl），例如「不保存」的 ⌘D。
     Command(char),
 }
@@ -54,6 +56,11 @@ impl AlertButton {
             destructive: true,
             ..AlertButton::new(title)
         }
+    }
+
+    /// 排在第一个时是否按 ↩ 触发。
+    pub(crate) fn returns(&self) -> bool {
+        matches!(self.key, None | Some(AlertKey::Return))
     }
 }
 
@@ -105,11 +112,9 @@ impl InAppAlert {
     }
 
     /// 按键 `key`（`command` 为按着 ⌘，其他平台是 Ctrl）对应的按钮。
-    fn button_for(&self, key: &Key, command: bool) -> Option<usize> {
+    pub(in crate::app) fn button_for(&self, key: &Key, command: bool) -> Option<usize> {
         match key {
-            Key::Named(NamedKey::Enter) => {
-                self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
-            }
+            Key::Named(NamedKey::Enter) => self.buttons.first().filter(|b| b.returns()).map(|_| 0),
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()
@@ -159,6 +164,7 @@ impl App {
                 .iter()
                 .map(|b| match b.key {
                     Some(AlertKey::Escape) => Some("\u{1b}".to_owned()),
+                    Some(AlertKey::Return) => Some("\r".to_owned()),
                     Some(AlertKey::Command(c)) => Some(c.to_string()),
                     None => None,
                 })
@@ -169,10 +175,9 @@ impl App {
                 .map(|(b, key)| crate::macos::AlertButton {
                     title: &b.title,
                     key: key.as_deref().map(|k| {
-                        let modifiers = if b.key == Some(AlertKey::Escape) {
-                            0
-                        } else {
-                            MOD_COMMAND
+                        let modifiers = match b.key {
+                            Some(AlertKey::Escape | AlertKey::Return) => 0,
+                            _ => MOD_COMMAND,
                         };
                         (k, modifiers)
                     }),
@@ -224,6 +229,25 @@ impl App {
     ) -> bool {
         let buttons = vec![
             AlertButton::destructive(action),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
+    }
+
+    /// 同 [`App::show_confirm`]，红字的确认按钮在 macOS 上也按 ↩ 触发：关闭窗口、退出这类
+    /// 用户刚刚主动发起的操作，确认时不必再去点按钮。
+    pub(in crate::app) fn show_close_confirm(
+        &mut self,
+        message: &str,
+        detail: &str,
+        action: &str,
+        done: impl Fn(bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
+        let buttons = vec![
+            AlertButton {
+                key: Some(AlertKey::Return),
+                ..AlertButton::destructive(action)
+            },
             AlertButton::cancel(t!("common-cancel")),
         ];
         self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))

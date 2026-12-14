@@ -1458,3 +1458,24 @@ fn context_menu_near_window_bottom_flips_above_click_point() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 关闭类的确认：红字的确认按钮按 ↩ 触发，Esc 仍是取消。
+#[test]
+fn return_presses_the_close_confirm_button() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("close-confirm");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.show_close_confirm("Close?", "", "Close Window", |_| None);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert_eq!(
+        alert.button_for(&Key::Named(NamedKey::Enter), false),
+        Some(0)
+    );
+    assert_eq!(
+        alert.button_for(&Key::Named(NamedKey::Escape), false),
+        Some(1)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

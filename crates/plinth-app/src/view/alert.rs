@@ -93,7 +93,7 @@ fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'st
     let buttons = ui::hstack_rev().gap(BUTTON_GAP).flex_shrink(0.0).children(
         alert.buttons.iter().enumerate().map(|(i, button)| {
             let hovered = alert.hover == Some(AlertPart::Button(i));
-            let kind = if i == 0 && button.key.is_none() {
+            let kind = if i == 0 && button.returns() {
                 ButtonKind::Primary
             } else if button.destructive {
                 ButtonKind::Destructive
