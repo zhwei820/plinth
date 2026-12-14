@@ -426,7 +426,7 @@ pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result
                 || format!("{WWW}/api/v3/feed/topstory/recommend?desktop=true&limit=10&action=down&page_number=1"),
                 str::to_owned,
             );
-            Ok(recommend_page(&get(&url)?))
+            gather_recommend(&url, get)
         }
         Target::Search(query) => {
             let url = next.map_or_else(
@@ -501,6 +501,50 @@ pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result
 }
 
 /// 首页推荐接口的应答。广告等不是回答、文章的条目没有可识别的 `target.type`，被滤掉。
+/// 推荐一页显示多少条。
+pub(crate) const RECOMMEND_PAGE: usize = 20;
+
+/// 一页推荐最多连着请求几批：接口不管 `limit` 填多少每批只给 6 条左右，凑够
+/// [`RECOMMEND_PAGE`] 条要请求几次；某批是空的也不会一直请求下去。
+const RECOMMEND_BATCHES: usize = 6;
+
+/// 从 `url` 起连着取推荐，凑够 [`RECOMMEND_PAGE`] 条（按 id 去重）合成一页，下一页地址是最后
+/// 一批给出的。第一批失败时返回错误；之后某批失败就停下，用已取到的，下一页从失败的那批重新取。
+pub(crate) fn gather_recommend(
+    url: &str,
+    mut get: impl FnMut(&str) -> Result<Value, String>,
+) -> Result<Page, String> {
+    let mut items: Vec<Item> = Vec::new();
+    let mut next = Some(url.to_owned());
+    for batch in 0..RECOMMEND_BATCHES {
+        let Some(url) = next.clone() else {
+            break;
+        };
+        let data = match get(&url) {
+            Ok(data) => data,
+            Err(error) if batch == 0 => return Err(error),
+            Err(_) => break,
+        };
+        let Page::Recommend {
+            items: more,
+            next: after,
+        } = recommend_page(&data)
+        else {
+            unreachable!("recommend_page always returns Page::Recommend");
+        };
+        for item in more {
+            if !items.iter().any(|i| i.kind == item.kind && i.id == item.id) {
+                items.push(item);
+            }
+        }
+        next = after;
+        if items.len() >= RECOMMEND_PAGE {
+            break;
+        }
+    }
+    Ok(Page::Recommend { items, next })
+}
+
 pub(crate) fn recommend_page(data: &Value) -> Page {
     Page::Recommend {
         items: list(data)

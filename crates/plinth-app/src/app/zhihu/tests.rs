@@ -522,3 +522,44 @@ fn tabs_survive_a_restart() {
     assert_eq!(next.preview.markdown.scroll_of(doc.id), Some(300.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recommend_pages_gather_twenty_items() {
+    // 每批 6 条，第二批与第一批有一条重复；凑够 20 条就停，下一页是最后一批给的地址。
+    let batch = |n: usize| {
+        let data: Vec<_> = (0..6)
+            .map(|i| {
+                let id = if n == 1 && i == 0 { 5 } else { n * 6 + i };
+                json!({"target": {"type": "answer", "id": id, "question": {"id": 1, "title": "Q"}}})
+            })
+            .collect();
+        json!({"data": data, "paging": {"is_end": false, "next": format!("https://x/{}", n + 1)}})
+    };
+    let mut asked = Vec::new();
+    let page = api::gather_recommend("https://x/0", |url| {
+        asked.push(url.to_owned());
+        let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+        Ok(batch(n))
+    })
+    .unwrap();
+    let Page::Recommend { items, next } = &page else {
+        panic!("{page:?}");
+    };
+    assert_eq!(asked.len(), 4);
+    assert_eq!(items.len(), 23);
+    assert_eq!(next.as_deref(), Some("https://x/4"));
+
+    // 后面某批失败：用已取到的，下一页从失败的那批重来。
+    let page = api::gather_recommend("https://x/0", |url| {
+        if url.ends_with("/2") {
+            Err("boom".into())
+        } else {
+            let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+            Ok(batch(n))
+        }
+    })
+    .unwrap();
+    assert_eq!(page.next(), Some("https://x/2"));
+    // 第一批就失败：报错。
+    assert!(api::gather_recommend("https://x/0", |_| Err("boom".into())).is_err());
+}
