@@ -149,6 +149,12 @@ fn saved_notes_keep_source_and_localize_images() {
     let path = super::write_note(&folder, &answer(), "2026-12-14", &offline).unwrap();
     let text = plinth_backend::fs::read_to_string(&path).unwrap();
     assert!(text.contains("https://pic1.zhimg.com/v2-a_r.jpg"), "{text}");
+
+    // 拿回的不是图片（被拦下时的 HTML 页面）也保留网址。
+    let blocked = |_: &str| Ok(b"<!DOCTYPE html><html></html>".to_vec());
+    let path = super::write_note(&folder, &answer(), "2026-12-14", &blocked).unwrap();
+    let text = plinth_backend::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("https://pic1.zhimg.com/v2-a_r.jpg"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -329,4 +335,52 @@ fn answers_offer_votes_and_comments() {
     assert!(!text.contains("replies/answer/1/11"), "{text}");
     assert_eq!(page::parse_key("answer/1"), Some((Kind::Answer, "1")));
     assert_eq!(page::parse_key("answer/1/2"), None);
+}
+
+#[test]
+fn formula_images_become_math() {
+    let text = page::html_to_markdown(
+        "<p>数 <img src=\"https://www.zhihu.com/equation?tex=2%5En\" alt=\"\\(2^n\\)\" eeimg=\"1\"/> 变大，\
+         <img src=\"https://www.zhihu.com/equation?tex=x\" alt=\"a_1 &lt; b\" eeimg=\"1\"/></p>\
+         <p><img src=\"https://www.zhihu.com/equation?tex=%5Csum_p+x%5C%5C\" eeimg=\"1\"/></p>",
+    );
+    assert!(text.contains("数 $2^n$ 变大，$a_1 < b$"), "{text}");
+    assert!(text.contains("$$\\sum_p x$$"), "{text}");
+    assert!(!text.contains("equation?tex"), "{text}");
+}
+
+#[test]
+fn closed_tab_comes_back_on_blank_open() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    let page = Page::Single(answer());
+    let mut view = page::View::default();
+    view.expanded.insert(page::key(Kind::Answer, "456"));
+    let text = page::render(&page, &view);
+    let index = app
+        .editor
+        .open_reading("回答", plinth_editor::Reading::Ready(text.into()));
+    let id = app.editor.documents[index].id;
+    app.zhihu.tabs.insert(
+        id,
+        super::Tab {
+            target: Target::Answer("456".into()),
+            page: Some(page),
+            at: None,
+            view,
+        },
+    );
+    app.preview.markdown.preset_scroll(id, 120.0);
+
+    app.remove_tabs(&[id]);
+    assert!(app.editor.documents.is_empty());
+
+    // 留空回车：恢复关掉的那一篇，不重新取回。
+    app.submit_zhihu("");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.title.as_deref(), Some("回答"));
+    let tab = &app.zhihu.tabs[&doc.id];
+    assert_eq!(tab.target, Target::Answer("456".into()));
+    assert!(tab.view.expanded.contains("answer/456"));
+    assert_eq!(app.preview.markdown.scroll_of(doc.id), Some(120.0));
+    assert!(app.zhihu.closed.is_none());
 }

@@ -120,7 +120,7 @@ pub(super) fn shared_default_glyphs() -> plinth_render::SharedGlyphs {
 }
 
 /// 创建刚启动时的离屏界面：没有打开的目录，没有标签，没有历史记录。
-fn blank_app(dark: bool) -> App {
+pub(in crate::app) fn blank_app(dark: bool) -> App {
     let palette = Palette::for_dark(dark);
     let mut app = App::new(
         Editor::default(),

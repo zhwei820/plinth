@@ -508,7 +508,9 @@ impl App {
     /// 直接关闭第 `index` 个标签，不询问，也不重新排版（由 [`App::remove_tabs`] 统一排版）。
     fn remove_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
+            let id = doc.id;
             self.remember_closed(doc.path.clone(), doc.selection.head);
+            self.stash_zhihu(id);
         }
         self.animate_tab_close(index);
         // 不是前台窗格的标签：已经从各窗格去掉了，文档直接关掉。

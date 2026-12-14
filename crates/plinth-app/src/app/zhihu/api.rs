@@ -711,7 +711,7 @@ pub(crate) fn strip_tags(html: &str) -> String {
     decode_entities(&out).trim().to_owned()
 }
 
-fn decode_entities(text: &str) -> String {
+pub(crate) fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {

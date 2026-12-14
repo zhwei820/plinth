@@ -385,6 +385,16 @@ impl MarkdownPreview {
             .unwrap_or(0.0)
     }
 
+    /// 文档 `id` 预览的滚动位置（逻辑像素）；没滚动过时为 `None`。
+    pub(crate) fn scroll_of(&self, id: DocumentId) -> Option<f32> {
+        self.scrolls.get(&id).copied()
+    }
+
+    /// 预先给还没显示的文档 `id` 定好预览的滚动位置，切到它时从这里开始。
+    pub(crate) fn preset_scroll(&mut self, id: DocumentId, y: f32) {
+        self.scrolls.insert(id, y);
+    }
+
     /// 返回最大滚动位置（逻辑像素）：内容高于预览区域的部分，不小于 0。
     pub fn max_scroll(&self) -> f32 {
         (self.height - self.area.h).max(0.0)

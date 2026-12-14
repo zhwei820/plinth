@@ -432,12 +432,59 @@ pub(crate) fn image_urls(text: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
-/// 回答、文章正文的 HTML 转成 Markdown：图片取原图地址，去掉知乎的外链跳转。
+/// 回答、文章正文的 HTML 转成 Markdown：图片取原图地址，公式图片换回公式，去掉知乎的外链跳转。
 pub(crate) fn html_to_markdown(html: &str) -> String {
     let html = strip_element(html, "noscript");
-    let html = rewrite_images(&html);
-    let text = plinth_preview::markdown::from_html::from_html(&html).text;
+    let mut formulas = Vec::new();
+    let html = rewrite_images(&html, &mut formulas);
+    let mut text = plinth_preview::markdown::from_html::from_html(&html).text;
+    // 公式先换成不会被转义的占位文字，转完再换回，免得 `\`、`$` 被当成普通文字转义。
+    for (i, formula) in formulas.iter().enumerate().rev() {
+        text = text.replace(&formula_token(i), formula);
+    }
     unwrap_links(&text)
+}
+
+fn formula_token(i: usize) -> String {
+    format!("PLINTHZHIHUFORMULA{i}X")
+}
+
+/// 知乎的公式图片（`eeimg` 或 `…/equation?tex=`）对应的 Markdown 公式：`alt` 是 LaTeX，可能带
+/// `\(…\)`、`\[…\]` 定界符；以 `\\` 结尾或用 `\[…\]` 的是独立公式。
+fn formula(tag: &str, src: Option<&str>) -> Option<String> {
+    let is_formula = attribute(tag, "eeimg").is_some()
+        || src.is_some_and(|s| s.contains("zhihu.com/equation?tex="));
+    if !is_formula {
+        return None;
+    }
+    let tex = attribute(tag, "alt")
+        .map(super::api::decode_entities)
+        .or_else(|| {
+            let src = src?;
+            let tex = &src[src.find("tex=")? + 4..];
+            Some(raw_percent_decode(tex.split('&').next()?).replace('+', " "))
+        })?;
+    let mut tex = tex.trim();
+    let mut display = false;
+    if let Some(inner) = tex.strip_prefix("\\(").and_then(|t| t.strip_suffix("\\)")) {
+        tex = inner;
+    } else if let Some(inner) = tex.strip_prefix("\\[").and_then(|t| t.strip_suffix("\\]")) {
+        tex = inner;
+        display = true;
+    }
+    if let Some(inner) = tex.trim_end().strip_suffix("\\\\") {
+        tex = inner;
+        display = true;
+    }
+    let tex = one_line(tex);
+    if tex.is_empty() {
+        return None;
+    }
+    Some(if display {
+        format!("$${tex}$$")
+    } else {
+        format!("${tex}$")
+    })
 }
 
 fn author_name(item: &Item) -> String {
@@ -521,7 +568,9 @@ fn strip_element(html: &str, name: &str) -> String {
 
 /// 把 `<img>` 换成只带原图地址和说明的标签：知乎的 `src` 常是缩略图或占位的 data URI，原图在
 /// `data-original` / `data-actualsrc` 中。
-fn rewrite_images(html: &str) -> String {
+///
+/// 公式图片换成 [`formula_token`] 占位，公式依次放进 `formulas`。
+fn rewrite_images(html: &str, formulas: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(at) = rest.find("<img") {
@@ -535,7 +584,10 @@ fn rewrite_images(html: &str) -> String {
             .into_iter()
             .filter_map(|name| attribute(tag, name))
             .find(|v| v.starts_with("http"));
-        if let Some(src) = src {
+        if let Some(formula) = formula(tag, src) {
+            out.push_str(&formula_token(formulas.len()));
+            formulas.push(formula);
+        } else if let Some(src) = src {
             let alt = attribute(tag, "data-caption")
                 .or_else(|| attribute(tag, "alt"))
                 .unwrap_or_default();
@@ -577,6 +629,14 @@ fn unwrap_links(text: &str) -> String {
 }
 
 fn percent_decode(s: &str) -> String {
+    // 解码后的地址放回 Markdown 链接，不能含括号和空白。
+    raw_percent_decode(s)
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
+}
+
+fn raw_percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -592,9 +652,5 @@ fn percent_decode(s: &str) -> String {
             i += 1;
         }
     }
-    // 解码后的地址放回 Markdown 链接，不能含括号和空白。
-    String::from_utf8_lossy(&out)
-        .replace(' ', "%20")
-        .replace('(', "%28")
-        .replace(')', "%29")
+    String::from_utf8_lossy(&out).into_owned()
 }

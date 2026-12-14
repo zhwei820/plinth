@@ -72,6 +72,15 @@ pub(crate) struct Zhihu {
     fetched: (mpsc::Sender<Fetched>, mpsc::Receiver<Fetched>),
     saved: (mpsc::Sender<Saved>, mpsc::Receiver<Saved>),
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
+    /// 最近关掉的、取回过内容的知乎标签；留空回车再打开知乎时原样恢复。
+    closed: Option<Closed>,
+}
+
+/// 关掉的知乎标签：内容、标签标题和滚动位置。
+struct Closed {
+    tab: Tab,
+    title: String,
+    scroll: f32,
 }
 
 impl Default for Zhihu {
@@ -81,6 +90,7 @@ impl Default for Zhihu {
             fetched: mpsc::channel(),
             saved: mpsc::channel(),
             done: mpsc::channel(),
+            closed: None,
         }
     }
 }
@@ -101,8 +111,60 @@ impl App {
     }
 
     /// 处理知乎输入条中的回车。
+    ///
+    /// 留空回车时，有关掉的知乎标签就原样恢复它，否则打开首页推荐。
     pub(in crate::app) fn submit_zhihu(&mut self, input: &str) {
-        self.open_zhihu(Target::from_input(input));
+        let target = Target::from_input(input);
+        if target == Target::Recommend
+            && let Some(closed) = self.zhihu.closed.take()
+        {
+            self.restore_zhihu(closed);
+            return;
+        }
+        self.open_zhihu(target);
+    }
+
+    /// 关掉标签 `id` 时调用：是取回过内容的知乎标签就留下来，供再打开时恢复。
+    pub(in crate::app) fn stash_zhihu(&mut self, id: DocumentId) {
+        let Some(tab) = self.zhihu.tabs.remove(&id) else {
+            return;
+        };
+        if tab.page.is_none() {
+            return;
+        }
+        let title = (self.editor.documents.iter())
+            .find(|d| d.id == id)
+            .and_then(|d| d.title.clone())
+            .unwrap_or_else(|| t!("zhihu-title").to_owned());
+        let scroll = self.preview.markdown.scroll_of(id).unwrap_or(0.0);
+        self.zhihu.closed = Some(Closed { tab, title, scroll });
+    }
+
+    /// 在新的阅读标签中恢复关掉的知乎标签：内容、展开和评论、滚动位置都照旧，不重新取回。
+    fn restore_zhihu(&mut self, closed: Closed) {
+        let Closed {
+            mut tab,
+            title,
+            scroll,
+        } = closed;
+        let Some(page) = &tab.page else {
+            return;
+        };
+        // 关掉时还在取回的评论，结果按旧标签送回会被丢掉：当作没在取。
+        for open in tab.view.comments.values_mut() {
+            open.loading = false;
+            for replies in open.replies.values_mut() {
+                replies.loading = false;
+            }
+        }
+        let text = page::render(page, &tab.view);
+        let index = self
+            .editor
+            .open_reading(&title, Reading::Ready(text.into()));
+        let id = self.editor.documents[index].id;
+        self.preview.markdown.preset_scroll(id, scroll);
+        self.zhihu.tabs.insert(id, tab);
+        self.activate_tab(index);
     }
 
     /// 在新的阅读标签中打开 `target`，在后台取回内容。
@@ -586,10 +648,14 @@ pub(crate) fn write_note(
     let assets = format!("assets/{}-{}", item.kind.name(), item.id);
     let mut replaced = Vec::new();
     for (n, range) in page::image_urls(&text).into_iter().enumerate() {
-        let Ok(bytes) = download(&text[range.clone()]) else {
+        // 下载不到或拿回的不是图片（如被拦下时返回的 HTML 页面）都保留网址。
+        let Some((bytes, ext)) = download(&text[range.clone()])
+            .ok()
+            .and_then(|bytes| image_extension(&bytes).map(|ext| (bytes, ext)))
+        else {
             continue;
         };
-        let name = format!("{}.{}", n + 1, image_extension(&bytes));
+        let name = format!("{}.{ext}", n + 1);
         let dir = folder.join(&assets);
         plinth_backend::fs::create_dir_all(&dir).map_err(failed)?;
         plinth_backend::fs::write(dir.join(&name), &bytes).map_err(failed)?;
@@ -604,18 +670,20 @@ pub(crate) fn write_note(
     Ok(path)
 }
 
-/// 按文件头判断图片格式，认不出时按 JPEG。
-fn image_extension(bytes: &[u8]) -> &'static str {
+/// 按文件头判断图片格式；不是认得的图片时为 `None`。
+fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     let head = &bytes[..bytes.len().min(256)];
     if head.starts_with(b"\x89PNG") {
-        "png"
+        Some("png")
+    } else if head.starts_with(b"\xFF\xD8\xFF") {
+        Some("jpg")
     } else if head.starts_with(b"GIF8") {
-        "gif"
+        Some("gif")
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
-        "webp"
+        Some("webp")
     } else if String::from_utf8_lossy(head).contains("<svg") {
-        "svg"
+        Some("svg")
     } else {
-        "jpg"
+        None
     }
 }
