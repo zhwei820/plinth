@@ -351,38 +351,50 @@ fn formula_images_become_math() {
 }
 
 #[test]
-fn closed_tab_comes_back_on_blank_open() {
+fn closed_recommend_comes_back_on_blank_open() {
     let mut app = crate::app::snapshot::blank_app(false);
-    let page = Page::Single(answer());
+    let mut open = |app: &mut crate::app::App, target: Target, page: Page, view: page::View| {
+        let text = page::render(&page, &view);
+        let index = app.editor.open_reading(
+            &page::title(&page),
+            plinth_editor::Reading::Ready(text.into()),
+        );
+        let id = app.editor.documents[index].id;
+        app.zhihu.tabs.insert(
+            id,
+            super::Tab {
+                target,
+                page: Some(page),
+                at: None,
+                view,
+                prefetch: None,
+            },
+        );
+        id
+    };
     let mut view = page::View::default();
-    view.expanded.insert(page::key(Kind::Answer, "456"));
-    let text = page::render(&page, &view);
-    let index = app
-        .editor
-        .open_reading("回答", plinth_editor::Reading::Ready(text.into()));
-    let id = app.editor.documents[index].id;
-    app.zhihu.tabs.insert(
-        id,
-        super::Tab {
-            target: Target::Answer("456".into()),
-            page: Some(page),
-            at: None,
-            view,
-            prefetch: None,
-        },
+    view.expanded.insert("answer/101".into());
+    let recommend = open(&mut app, Target::Recommend, sample_list(), view);
+    app.preview.markdown.preset_scroll(recommend, 120.0);
+    let answer = open(
+        &mut app,
+        Target::Answer("456".into()),
+        Page::Single(answer()),
+        page::View::default(),
     );
-    app.preview.markdown.preset_scroll(id, 120.0);
 
-    app.remove_tabs(&[id]);
+    // 先关推荐、再关回答：回答不顶替推荐。
+    app.remove_tabs(&[recommend]);
+    app.remove_tabs(&[answer]);
     assert!(app.editor.documents.is_empty());
 
-    // 留空回车：恢复关掉的那一篇，不重新取回。
+    // 留空回车：恢复关掉的推荐页，不重新取回。
     app.submit_zhihu("");
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.title.as_deref(), Some("回答"));
+    assert_eq!(doc.title.as_deref(), Some("知乎推荐"));
     let tab = &app.zhihu.tabs[&doc.id];
-    assert_eq!(tab.target, Target::Answer("456".into()));
-    assert!(tab.view.expanded.contains("answer/456"));
+    assert_eq!(tab.target, Target::Recommend);
+    assert!(tab.view.expanded.contains("answer/101"));
     assert_eq!(app.preview.markdown.scroll_of(doc.id), Some(120.0));
     assert!(app.zhihu.closed.is_none());
 }

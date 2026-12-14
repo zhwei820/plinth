@@ -86,7 +86,7 @@ pub(crate) struct Zhihu {
     prefetched: (mpsc::Sender<Prefetched>, mpsc::Receiver<Prefetched>),
     saved: (mpsc::Sender<Saved>, mpsc::Receiver<Saved>),
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
-    /// 最近关掉的、取回过内容的知乎标签；留空回车再打开知乎时原样恢复。
+    /// 最近关掉的、取回过内容的推荐页；留空回车再打开知乎时原样恢复。
     closed: Option<Closed>,
     /// 本窗口打开过知乎：退出时才写缓存，免得没开过知乎的窗口把别的窗口留下的缓存清掉。
     touched: bool,
@@ -97,7 +97,7 @@ pub(crate) struct Zhihu {
 struct Cached {
     /// 打开着的知乎标签，按标签栏中的顺序。
     tabs: Vec<CachedTab>,
-    /// 最近关掉的知乎标签。
+    /// 最近关掉的推荐页。
     closed: Option<CachedTab>,
 }
 
@@ -149,7 +149,7 @@ impl App {
 
     /// 处理知乎输入条中的回车。
     ///
-    /// 留空回车时，有关掉的知乎标签就原样恢复它，否则打开首页推荐。
+    /// 留空回车时，有关掉的推荐页就原样恢复它，否则打开新的首页推荐。
     pub(in crate::app) fn submit_zhihu(&mut self, input: &str) {
         let target = Target::from_input(input);
         if target == Target::Recommend
@@ -161,12 +161,13 @@ impl App {
         self.open_zhihu(target);
     }
 
-    /// 关掉标签 `id` 时调用：是取回过内容的知乎标签就留下来，供再打开时恢复。
+    /// 关掉标签 `id` 时调用：是取回过内容的推荐页就留下来，供再打开时恢复。
     pub(in crate::app) fn stash_zhihu(&mut self, id: DocumentId) {
         let Some(tab) = self.zhihu.tabs.remove(&id) else {
             return;
         };
-        if tab.page.is_none() {
+        // 只留推荐页：留空回车打开的是推荐，关掉的回答、问题、搜索不该顶替它。
+        if tab.page.is_none() || tab.target != Target::Recommend {
             return;
         }
         let title = (self.editor.documents.iter())
@@ -626,7 +627,9 @@ impl App {
         if let Some(index) = active.and_then(|id| self.editor.index_of(id)) {
             self.activate_tab(index);
         }
-        self.zhihu.closed = saved.closed.map(closed_from);
+        self.zhihu.closed = (saved.closed)
+            .filter(|c| c.target == Target::Recommend)
+            .map(closed_from);
         self.zhihu.touched = true;
     }
 
