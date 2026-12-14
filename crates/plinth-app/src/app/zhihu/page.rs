@@ -354,6 +354,12 @@ fn push_comment(out: &mut String, key: &str, comment: &Comment, indent: &str) {
     for line in comment.content.lines().filter(|l| !l.trim().is_empty()) {
         out.push_str(&format!("{indent}  {}\n", inline(line.trim())));
     }
+    for image in &comment.images {
+        out.push_str(&format!(
+            "{indent}  <img src=\"{}\" width=\"{COMMENT_IMAGE}\">\n",
+            image.replace('"', "&quot;")
+        ));
+    }
 }
 
 /// 加载失败时显示的内容，带重试链接。
@@ -546,13 +552,21 @@ pub(crate) fn date(secs: i64) -> String {
 }
 
 /// 一行文字放进 Markdown 行内：转义会被当作格式的字符。
+///
+/// 方括号写成字符引用：`\\[…\\]` 会被当成独立公式的定界符，知乎表情 `[滑稽]` 就会居中显示成公式。
 fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if r"\`*_[]<>#|~$".contains(c) {
-            out.push('\\');
+        match c {
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            _ => {
+                if r"\`*_<>#|~$&".contains(c) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
         }
-        out.push(c);
     }
     out
 }
@@ -577,6 +591,8 @@ fn excerpt_to(text: &str, max: usize) -> String {
 }
 
 const EXCERPT: usize = 120;
+/// 评论里的图片显示多宽（逻辑像素）：原图常是整张手机截图。
+const COMMENT_IMAGE: u32 = 240;
 /// 作者行里的签名最多几个字：长签名会把作者行撑成好几行。
 const HEADLINE: usize = 30;
 

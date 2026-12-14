@@ -104,7 +104,7 @@ fn pages_offer_save_and_next_links() {
         next: Some("https://www.zhihu.com/api/v4/questions/123/feeds?cursor=x".into()),
     };
     let text = page::render(&question, &Default::default());
-    assert!(text.starts_with("# Q \\[1\\]\n"), "{text}");
+    assert!(text.starts_with("# Q &#91;1&#93;\n"), "{text}");
     assert!(text.contains("plinth-zhihu:next"), "{text}");
     assert_eq!(question.find(Kind::Answer, "456"), Some(&item));
     assert_eq!(question.find(Kind::Article, "456"), None);
@@ -268,7 +268,7 @@ fn answers_offer_votes_and_comments() {
         "data": [{
             "id": "11", "content": "第一条<br>第二行", "like_count": 5, "created_time": 1_700_000_000,
             "author": {"name": "甲"}, "child_comment_count": 4,
-            "child_comments": [{"id": "12", "content": "回复[捂脸]", "author": {"name": "乙"},
+            "child_comments": [{"id": "12", "content": "回复[捂脸]<a href=\"https://pica.zhimg.com/v2-a_qhd.jpg?source=x&amp;y=1\" class=\"comment_img\" data-width=\"884\">查看图片</a>", "author": {"name": "乙"},
                 "reply_to_author": {"name": "甲"}}]
         }],
         "counts": {"total_counts": 3},
@@ -296,7 +296,8 @@ fn answers_offer_votes_and_comments() {
         "{text}"
     );
     assert!(text.contains("\n- **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n  第一条\n  第二行\n"), "{text}");
-    assert!(text.contains("\n  - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n    回复\\[捂脸\\]\n"), "{text}");
+    assert!(text.contains("\n  - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n    回复&#91;捂脸&#93;\n    <img src=\"https://pica.zhimg.com/v2-a_qhd.jpg?source=x&y=1\" width=\"240\">\n"), "{text}");
+    assert!(!text.contains("查看图片"), "{text}");
     assert!(
         text.contains("\n  - [共 4 条回复](plinth-zhihu:replies/answer/1/11)\n"),
         "{text}"

@@ -168,10 +168,13 @@ pub(crate) struct Comment {
     /// 楼中楼回复的总数；`replies` 只是其中前几条。
     pub reply_count: i64,
     pub replies: Vec<Comment>,
+    /// 评论里的图片地址；正文里原本是「查看图片」链接，已去掉。
+    pub images: Vec<String>,
 }
 
 impl Comment {
     fn from_json(json: &Value) -> Self {
+        let (content, images) = comment_images(&text(&json["content"]));
         Self {
             id: text(&json["id"]),
             author: text(&json["author"]["name"]),
@@ -179,7 +182,8 @@ impl Comment {
                 .as_str()
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned),
-            content: strip_tags(&text(&json["content"])),
+            content: strip_tags(&content),
+            images,
             likes: number(&json["like_count"]),
             created: number(&json["created_time"]),
             reply_count: number(&json["child_comment_count"]),
@@ -191,6 +195,40 @@ impl Comment {
                 .collect(),
         }
     }
+}
+
+/// 从评论 HTML 中取出图片：`<a class="comment_img" href="…">查看图片</a>` 整段去掉，返回去掉后的
+/// HTML 和各图片地址。表情（`comment_sticker`）留着，剥掉标签后是 `[表情名]`。
+fn comment_images(html: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(html.len());
+    let mut images = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<a ") {
+        let Some(open_end) = rest[at..].find('>').map(|e| at + e + 1) else {
+            break;
+        };
+        let tag = &rest[at..open_end];
+        let close = rest[open_end..].find("</a>").map(|e| open_end + e + 4);
+        match close {
+            Some(close) if tag.contains("comment_img") => {
+                out.push_str(&rest[..at]);
+                if let Some(href) = tag
+                    .split_once("href=\"")
+                    .and_then(|(_, v)| v.split_once('"'))
+                    .map(|(v, _)| decode_entities(v))
+                {
+                    images.push(href);
+                }
+                rest = &rest[close..];
+            }
+            _ => {
+                out.push_str(&rest[..open_end]);
+                rest = &rest[open_end..];
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, images)
 }
 
 /// 一页评论。
