@@ -579,3 +579,41 @@ fn recommend_pages_gather_twenty_items() {
     // 第一批就失败：报错。
     assert!(api::gather_recommend("https://x/0", |_| Err("boom".into())).is_err());
 }
+
+#[test]
+fn saving_into_a_git_workspace_commits_the_new_note() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = plinth_config::files::canonicalize(&dir).unwrap_or(dir);
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "--quiet", "-b", "main"]);
+    git(&["config", "user.name", "Plinth Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&["config", "core.hooksPath", ".git/no-hooks"]);
+    git(&["config", "core.quotePath", "false"]);
+
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.open_path(&dir);
+    let offline = |_: &str| Err("offline".to_owned());
+    let path = super::write_note(&dir.join(super::FOLDER), &answer(), "2026-12-15", &offline);
+    app.zhihu.saved.0.send(path).unwrap();
+    app.poll_zhihu();
+
+    assert!(!app.git_sync_running());
+    assert_eq!(git(&["status", "--porcelain"]), "");
+    let committed = git(&["ls-files"]);
+    assert!(committed.starts_with("知乎/"), "{committed}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

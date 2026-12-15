@@ -295,6 +295,9 @@ impl App {
                     if let Some(ws) = self.editor.workspace.as_mut() {
                         ws.refresh();
                     }
+                    if let Some(root) = self.editor.root().filter(|r| path.starts_with(r)) {
+                        self.auto_sync_git(root.to_path_buf());
+                    }
                 }
                 Err(error) => self.notify(NoticeKind::Error, error),
             }

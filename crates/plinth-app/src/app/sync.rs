@@ -62,6 +62,8 @@ pub(crate) enum SyncStatus {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct GitSyncJob {
     running: bool,
+    /// 进行中又有自动同步请求时记下的工作区，本次结束后再同步一次。
+    again: Option<PathBuf>,
     results: (mpsc::Sender<GitSyncResult>, mpsc::Receiver<GitSyncResult>),
     /// `status` 所属的工作区根目录：切换工作区后不沿用上一个工作区的状态。
     status_root: Option<PathBuf>,
@@ -73,6 +75,7 @@ impl Default for GitSyncJob {
     fn default() -> Self {
         Self {
             running: false,
+            again: None,
             results: mpsc::channel(),
             status_root: None,
             status: SyncStatus::Idle,
@@ -257,6 +260,25 @@ impl App {
         });
     }
 
+    /// 应用自己往工作区写入文件后自动同步：只走 Git，S3 / `WebDAV` / GitHub API 通道仍需手动同步。
+    ///
+    /// 同步进行中时不打断，结束后再同步一次。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn auto_sync_git(&mut self, root: PathBuf) {
+        let git = match self.sync_profiles.for_folder(&root) {
+            Some(profile) => profile.enabled && profile.channel == SyncChannelKind::GitLocal,
+            None => git::is_git_repo(&root),
+        };
+        if !git || validate_sync_binding(&root).is_err() {
+            return;
+        }
+        if self.git_sync.running {
+            self.git_sync.again = Some(root);
+        } else {
+            self.start_git_sync(root);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn git_sync_running(&self) -> bool {
         self.git_sync.running
@@ -280,6 +302,9 @@ impl App {
                 }
             }
             self.after_workspace_sync();
+            if let Some(root) = self.git_sync.again.take() {
+                self.start_git_sync(root);
+            }
         }
     }
 
