@@ -15,8 +15,8 @@ use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, LabelView, NameInput, TreeMotion};
 use crate::icons::Direction;
 use crate::layout::{
-    SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, tree_indent_x, tree_row_slot_at_height,
-    tree_tools,
+    SidebarView, TREE_NAME_MIN, TREE_ROW_INSET, TreeTool, folding_tools, tree_indent_x,
+    tree_row_slot_at_height, tree_tools,
 };
 use crate::theme::SCROLLBAR_HIT;
 use crate::view::controls::list::{
@@ -889,12 +889,13 @@ fn label_overflows(tree: Rect, label_end: f32) -> bool {
 /// 名称放不下（`overflows`）时底色铺到侧栏边缘，右侧为直角。
 fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
     let (y, h) = (row.y + 1.0, row.h - 2.0);
+    let (x, w) = (row.x + TREE_ROW_INSET, row.w - TREE_ROW_INSET);
 
     if overflows {
         let r = RADIUS_ROW;
-        (Rect::new(row.x + 8.0, y, row.w - 8.0, h), [r, 0.0, 0.0, r])
+        (Rect::new(x, y, w, h), [r, 0.0, 0.0, r])
     } else {
-        (Rect::new(row.x + 8.0, y, row.w - 16.0, h), [RADIUS_ROW; 4])
+        (Rect::new(x, y, w - TREE_ROW_INSET, h), [RADIUS_ROW; 4])
     }
 }
 

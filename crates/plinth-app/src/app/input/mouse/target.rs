@@ -209,6 +209,9 @@ impl App {
         if self.library_home_button().contains(x, y) {
             return Target::Library(crate::app::workspace::library::LibraryTarget::Root);
         }
+        if l.tree.contains(x, y) && x < l.tree.x + crate::layout::TREE_ROW_INSET {
+            return Target::Blocked;
+        }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             let row = self.tree_row_at(y);
             if self.notebook_sidebar()

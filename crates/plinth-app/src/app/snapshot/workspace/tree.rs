@@ -658,3 +658,21 @@ fn shoot_preview_tab() {
     shoot(&mut app, "preview-tab-settings-light");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn clicking_the_left_edge_of_the_tree_selects_nothing() {
+    let dir = nested_folder("left-edge-click");
+    let mut app = app_with(&dir, false);
+    let (src, _) = expand_nested(&mut app);
+    let tree = app.layout.tree;
+    app.editor.workspace.as_mut().unwrap().select(None);
+    let y = app.tree_row_top(src) + 5.0;
+
+    click(&mut app, (tree.x + 1.0, y));
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
+
+    click(&mut app, (tree.x + crate::layout::TREE_ROW_INSET, y));
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, Some(src));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
