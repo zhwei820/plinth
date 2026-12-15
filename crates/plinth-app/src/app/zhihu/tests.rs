@@ -269,7 +269,9 @@ fn answers_offer_votes_and_comments() {
             "id": "11", "content": "第一条<br>第二行", "like_count": 5, "created_time": 1_700_000_000,
             "author": {"name": "甲"}, "child_comment_count": 4,
             "child_comments": [{"id": "12", "content": "回复[捂脸]<a href=\"https://pica.zhimg.com/v2-a_qhd.jpg?source=x&amp;y=1\" class=\"comment_img\" data-width=\"884\">查看图片</a>", "author": {"name": "乙"},
-                "reply_to_author": {"name": "甲"}}]
+                "reply_to_author": {"name": "甲"}},
+                {"id": "13", "content": "像这样？<a href=\"https://pic1.zhimg.com/v2-b.gif\" class=\"comment_gif\" data-width=\"200\">查看动图</a>", "author": {"name": "丙"},
+                "like_count": 58, "liked": true}]
         }],
         "counts": {"total_counts": 3},
         "paging": {"is_end": false, "next": "https://www.zhihu.com/api/v4/comment_v5/answers/1/root_comment?offset=x"}
@@ -295,9 +297,11 @@ fn answers_offer_votes_and_comments() {
         text.contains("[写评论](plinth-zhihu:comment/answer/1)"),
         "{text}"
     );
-    assert!(text.contains("\n- **甲** · 5 赞 · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n  第一条\n  第二行\n"), "{text}");
-    assert!(text.contains("\n  - **乙** 回复 **甲** · [回复](plinth-zhihu:comment/answer/1/12)\n    回复&#91;捂脸&#93;\n    <img src=\"https://pica.zhimg.com/v2-a_qhd.jpg?source=x&y=1\" width=\"240\">\n"), "{text}");
+    assert!(text.contains("\n- **甲** · [5 赞](plinth-zhihu:like/answer/1/11/1) · 2023-11-14 · [回复](plinth-zhihu:comment/answer/1/11)\n  第一条\n  第二行\n"), "{text}");
+    assert!(text.contains("\n  - **乙** 回复 **甲** · [赞](plinth-zhihu:like/answer/1/12/1) · [回复](plinth-zhihu:comment/answer/1/12)\n    回复&#91;捂脸&#93;\n    <img src=\"https://pica.zhimg.com/v2-a_qhd.jpg?source=x&y=1\" width=\"240\">\n"), "{text}");
     assert!(!text.contains("查看图片"), "{text}");
+    assert!(text.contains("\n  - **丙** · [已赞 58](plinth-zhihu:like/answer/1/13/0) · [回复](plinth-zhihu:comment/answer/1/13)\n    像这样？\n    <img src=\"https://pic1.zhimg.com/v2-b.gif\" width=\"240\">\n"), "{text}");
+    assert!(!text.contains("查看动图"), "{text}");
     assert!(
         text.contains("\n  - [共 4 条回复](plinth-zhihu:replies/answer/1/11)\n"),
         "{text}"

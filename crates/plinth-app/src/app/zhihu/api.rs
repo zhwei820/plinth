@@ -168,8 +168,10 @@ pub(crate) struct Comment {
     /// 楼中楼回复的总数；`replies` 只是其中前几条。
     pub reply_count: i64,
     pub replies: Vec<Comment>,
-    /// 评论里的图片地址；正文里原本是「查看图片」链接，已去掉。
+    /// 评论里的图片、动图地址；正文里原本是「查看图片」「查看动图」链接，已去掉。
     pub images: Vec<String>,
+    /// 我赞过。
+    pub liked: bool,
 }
 
 impl Comment {
@@ -185,6 +187,7 @@ impl Comment {
             content: strip_tags(&content),
             images,
             likes: number(&json["like_count"]),
+            liked: json["liked"] == true,
             created: number(&json["created_time"]),
             reply_count: number(&json["child_comment_count"]),
             replies: json["child_comments"]
@@ -197,8 +200,9 @@ impl Comment {
     }
 }
 
-/// 从评论 HTML 中取出图片：`<a class="comment_img" href="…">查看图片</a>` 整段去掉，返回去掉后的
-/// HTML 和各图片地址。表情（`comment_sticker`）留着，剥掉标签后是 `[表情名]`。
+/// 从评论 HTML 中取出图片：`<a class="comment_img" href="…">查看图片</a>`、
+/// `<a class="comment_gif" href="…">查看动图</a>` 整段去掉，返回去掉后的 HTML 和各图片地址。
+/// 表情（`comment_sticker`）留着，剥掉标签后是 `[表情名]`。
 fn comment_images(html: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(html.len());
     let mut images = Vec::new();
@@ -210,7 +214,7 @@ fn comment_images(html: &str) -> (String, Vec<String>) {
         let tag = &rest[at..open_end];
         let close = rest[open_end..].find("</a>").map(|e| open_end + e + 4);
         match close {
-            Some(close) if tag.contains("comment_img") => {
+            Some(close) if tag.contains("comment_img") || tag.contains("comment_gif") => {
                 out.push_str(&rest[..at]);
                 if let Some(href) = tag
                     .split_once("href=\"")
@@ -237,6 +241,21 @@ pub(crate) struct Comments {
     pub items: Vec<Comment>,
     pub total: i64,
     pub next: Option<String>,
+}
+
+impl Comments {
+    /// 按 id 找评论，楼中楼也找。
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut Comment> {
+        for c in &mut self.items {
+            if c.id == id {
+                return Some(c);
+            }
+            if let Some(r) = c.replies.iter_mut().find(|r| r.id == id) {
+                return Some(r);
+            }
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -326,6 +345,21 @@ pub(crate) fn vote(id: &str, voting: i64, cookie: &str) -> Result<(i64, i64), St
         cookie,
     )?;
     Ok((number(&data["voting"]), number(&data["voteup_count"])))
+}
+
+/// 给评论点赞（`liked` 为真）或取消点赞。
+pub(crate) fn like_comment(id: &str, liked: bool, cookie: &str) -> Result<(), String> {
+    let method = if liked { "POST" } else { "DELETE" };
+    let (status, body) = request(
+        &format!("{WWW}/api/v4/comments/{id}/like"),
+        cookie,
+        true,
+        Some((method, None)),
+    )?;
+    check(
+        status,
+        &serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
 }
 
 /// 取回 `kind`、`id` 的一页评论（按热度）；`next` 是上一页给出的下一页地址。
@@ -592,7 +626,7 @@ fn get_json(url: &str, cookie: &str) -> Result<Value, String> {
 }
 
 fn post_json(url: &str, body: &Value, cookie: &str) -> Result<Value, String> {
-    let (status, body) = request(url, cookie, true, Some(&body.to_string()))?;
+    let (status, body) = request(url, cookie, true, Some(("POST", Some(&body.to_string()))))?;
     let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     check(status, &json)?;
     Ok(json)
@@ -631,12 +665,12 @@ fn allowed(url: &str) -> bool {
     })
 }
 
-/// 用 `curl` 取回 `url`（`post` 为 JSON 正文时发 POST），返回状态码与应答正文。
+/// 用 `curl` 取回 `url`，返回状态码与应答正文；`write` 为（方法，JSON 正文）时发写请求。
 fn request(
     url: &str,
     cookie: &str,
     api: bool,
-    post: Option<&str>,
+    write: Option<(&str, Option<&str>)>,
 ) -> Result<(u16, Vec<u8>), String> {
     if !allowed(url) {
         return Err(t!("zhihu-unexpected").to_owned());
@@ -651,8 +685,7 @@ fn request(
     if api {
         header("x-requested-with", "fetch");
     }
-    if let Some(body) = post {
-        header("Content-Type", "application/json");
+    if let Some((method, body)) = write {
         // Cookie 里有 `_xsrf` 时一并带上：知乎的部分写接口要求两者一致。
         if let Some(xsrf) = cookie
             .split(';')
@@ -660,8 +693,11 @@ fn request(
         {
             header("x-xsrftoken", xsrf);
         }
-        config.push_str("request = \"POST\"\n");
-        config.push_str(&format!("data-binary = \"{}\"\n", escape(body)));
+        if let Some(body) = body {
+            header("Content-Type", "application/json");
+            config.push_str(&format!("data-binary = \"{}\"\n", escape(body)));
+        }
+        config.push_str(&format!("request = \"{method}\"\n"));
     }
     let mut command = crate::web::curl();
     command

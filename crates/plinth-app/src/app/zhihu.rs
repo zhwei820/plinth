@@ -55,6 +55,14 @@ enum Done {
         key: String,
         result: Result<(), String>,
     },
+    /// 给评论 `comment` 点赞（`liked`）或取消；页面上已先改好，失败时改回去。
+    Liked {
+        doc: DocumentId,
+        key: String,
+        comment: String,
+        liked: bool,
+        result: Result<(), String>,
+    },
 }
 
 /// 一个知乎标签显示的内容。
@@ -385,6 +393,19 @@ impl App {
                 }
                 self.rerender_zhihu(doc);
             }
+            Done::Liked {
+                doc,
+                key,
+                comment,
+                liked,
+                result: Err(error),
+            } => {
+                self.notify(NoticeKind::Error, t!("zhihu-like-failed", error = error));
+                if self.toggle_comment_like(doc, &key, &comment, !liked) {
+                    self.rerender_zhihu(doc);
+                }
+            }
+            Done::Liked { .. } => {}
             Done::Posted { doc, key, result } => match result {
                 Ok(()) => {
                     self.flash(t!("zhihu-comment-posted"));
@@ -512,6 +533,30 @@ impl App {
             }
         });
         self.rerender_zhihu(doc);
+    }
+
+    /// 把 `key` 下评论 `comment` 的点赞状态改成 `liked`，赞数随之加减；状态已是 `liked` 或
+    /// 找不到评论时不动，返回是否改了。
+    fn toggle_comment_like(
+        &mut self,
+        doc: DocumentId,
+        key: &str,
+        comment: &str,
+        liked: bool,
+    ) -> bool {
+        let Some(c) = self
+            .zhihu
+            .tabs
+            .get_mut(&doc)
+            .and_then(|tab| tab.view.comments.get_mut(key))
+            .and_then(|open| open.comments.find_mut(comment))
+            .filter(|c| c.liked != liked)
+        else {
+            return false;
+        };
+        c.liked = liked;
+        c.likes = (c.likes + if liked { 1 } else { -1 }).max(0);
+        true
     }
 
     /// 在后台取回 `key` 下评论 `comment` 的楼中楼：取回过且有下一页时取下一页接在后面，否则取第一页。
@@ -743,6 +788,32 @@ impl App {
                     reply,
                 };
                 self.open_prompt(PromptKind::ZhihuComment(draft), TextField::default());
+            }
+            "like" => {
+                // `like/<kind>/<id>/<评论 id>/<1 点赞 | 0 取消>`。
+                let mut parts = rest.rsplitn(3, '/');
+                let (Some(liked), Some(comment), Some(key)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    return;
+                };
+                let liked = liked == "1";
+                let (key, comment) = (key.to_owned(), comment.to_owned());
+                if !self.toggle_comment_like(id, &key, &comment, liked) {
+                    return;
+                }
+                self.rerender_zhihu(id);
+                self.zhihu_request(move |cookie| {
+                    let result =
+                        cookie.and_then(|cookie| api::like_comment(&comment, liked, &cookie));
+                    Done::Liked {
+                        doc: id,
+                        key,
+                        comment,
+                        liked,
+                        result,
+                    }
+                });
             }
             "vote" => {
                 // `vote/answer/<id>/<投票>`。

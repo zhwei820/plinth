@@ -330,18 +330,23 @@ fn replies_line(key: &str, comment: &Comment, view: Option<&RepliesView>) -> Opt
     }
 }
 
-/// 一条评论：作者（楼中楼带回复对象）、赞数、日期、「回复」，下一行是内容。
+/// 一条评论：作者（楼中楼带回复对象）、点赞、日期、「回复」，下一行是内容。
 fn push_comment(out: &mut String, key: &str, comment: &Comment, indent: &str) {
     let mut head = format!("**{}**", inline(&comment.author));
     if let Some(to) = &comment.reply_to {
         head.push_str(&format!(" {} **{}**", t!("zhihu-reply-to"), inline(to)));
     }
-    if comment.likes > 0 {
-        head.push_str(&format!(
-            " · {}",
-            t!("zhihu-comment-likes", count = comment.likes.to_string())
-        ));
-    }
+    let likes = comment.likes.to_string();
+    let like = match (comment.liked, comment.likes) {
+        (true, _) => t!("zhihu-comment-liked", count = likes.as_str()),
+        (false, 0) => t!("zhihu-comment-like").to_owned(),
+        (false, _) => t!("zhihu-comment-likes", count = likes.as_str()),
+    };
+    head.push_str(&format!(
+        " · [{like}]({SCHEME}like/{key}/{}/{})",
+        comment.id,
+        u8::from(!comment.liked)
+    ));
     if comment.created > 0 {
         head.push_str(&format!(" · {}", date(comment.created)));
     }
