@@ -552,11 +552,15 @@ fn recommend_pages_gather_twenty_items() {
         json!({"data": data, "paging": {"is_end": false, "next": format!("https://x/{}", n + 1)}})
     };
     let mut asked = Vec::new();
-    let page = api::gather_recommend("https://x/0", |url| {
-        asked.push(url.to_owned());
-        let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
-        Ok(batch(n))
-    })
+    let page = api::gather_recommend(
+        "https://x/0",
+        |_| false,
+        |url| {
+            asked.push(url.to_owned());
+            let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+            Ok(batch(n))
+        },
+    )
     .unwrap();
     let Page::Recommend { items, next } = &page else {
         panic!("{page:?}");
@@ -566,18 +570,106 @@ fn recommend_pages_gather_twenty_items() {
     assert_eq!(next.as_deref(), Some("https://x/4"));
 
     // 后面某批失败：用已取到的，下一页从失败的那批重来。
-    let page = api::gather_recommend("https://x/0", |url| {
-        if url.ends_with("/2") {
-            Err("boom".into())
-        } else {
-            let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
-            Ok(batch(n))
-        }
-    })
+    let page = api::gather_recommend(
+        "https://x/0",
+        |_| false,
+        |url| {
+            if url.ends_with("/2") {
+                Err("boom".into())
+            } else {
+                let n: usize = url.rsplit('/').next().unwrap().parse().unwrap();
+                Ok(batch(n))
+            }
+        },
+    )
     .unwrap();
     assert_eq!(page.next(), Some("https://x/2"));
     // 第一批就失败：报错。
-    assert!(api::gather_recommend("https://x/0", |_| Err("boom".into())).is_err());
+    assert!(api::gather_recommend("https://x/0", |_| false, |_| Err("boom".into())).is_err());
+}
+
+#[test]
+fn recommend_pages_skip_items_already_shown() {
+    // 每批 6 条，前 12 条都看过：跳过它们继续取，凑够 20 条新的。
+    let batch = |n: usize| {
+        let data: Vec<_> = (0..6)
+            .map(|i| json!({"target": {"type": "answer", "id": n * 6 + i, "question": {"id": 1, "title": "Q"}}}))
+            .collect();
+        json!({"data": data, "paging": {"is_end": false, "next": format!("https://x/{}", n + 1)}})
+    };
+    let page = api::gather_recommend(
+        "https://x/0",
+        |item| item.id.parse::<usize>().unwrap() < 12,
+        |url| Ok(batch(url.rsplit('/').next().unwrap().parse().unwrap())),
+    )
+    .unwrap();
+    let Page::Recommend { items, .. } = &page else {
+        panic!("{page:?}");
+    };
+    assert_eq!(items.first().map(|i| i.id.as_str()), Some("12"));
+    assert_eq!(items.len(), 24);
+}
+
+#[test]
+fn shown_recommendations_are_remembered_in_a_file() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-seen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("seen.txt");
+    let item = |id: &str| {
+        Item::from_json(&json!({"type": "answer", "id": id, "question": {"id": 1, "title": "Q"}}))
+            .unwrap()
+    };
+
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.zhihu.seen = super::Seen::new(Some(file.clone()));
+    let index = app
+        .editor
+        .open_reading("知乎推荐", plinth_editor::Reading::Loading);
+    let id = app.editor.documents[index].id;
+    app.zhihu.tabs.insert(
+        id,
+        super::Tab {
+            target: Target::Recommend,
+            page: None,
+            at: None,
+            view: page::View::default(),
+            prefetch: None,
+        },
+    );
+    let page = |ids: &[&str]| Page::Recommend {
+        items: ids.iter().map(|id| item(id)).collect(),
+        next: None,
+    };
+    app.show_zhihu_page(id, Ok(page(&["1", "2"])));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "answer/1\nanswer/2\n"
+    );
+
+    // 另一个窗口读文件，取回的页里看过的被滤掉，新的接着记下。
+    let mut other = crate::app::snapshot::blank_app(false);
+    other.zhihu.seen = super::Seen::new(Some(file.clone()));
+    let index = other
+        .editor
+        .open_reading("知乎推荐", plinth_editor::Reading::Loading);
+    let other_id = other.editor.documents[index].id;
+    other.zhihu.tabs.insert(
+        other_id,
+        super::Tab {
+            target: Target::Recommend,
+            page: None,
+            at: None,
+            view: page::View::default(),
+            prefetch: None,
+        },
+    );
+    other.show_zhihu_page(other_id, Ok(page(&["2", "3"])));
+    assert_eq!(other.zhihu.tabs[&other_id].page, Some(page(&["3"])));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "answer/1\nanswer/2\nanswer/3\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

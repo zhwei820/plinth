@@ -451,8 +451,13 @@ pub(crate) fn read_cookie() -> Result<String, String> {
     }
 }
 
-/// 取回 `target` 的一页；`next` 是上一页给出的下一页地址。
-pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result<Page, String> {
+/// 取回 `target` 的一页；`next` 是上一页给出的下一页地址。首页推荐跳过 `seen` 认出的条目。
+pub(crate) fn fetch(
+    target: &Target,
+    next: Option<&str>,
+    seen: impl Fn(&Item) -> bool,
+    cookie: &str,
+) -> Result<Page, String> {
     let get = |url: &str| get_json(url, cookie);
     match target {
         Target::Recommend => {
@@ -460,7 +465,7 @@ pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result
                 || format!("{WWW}/api/v3/feed/topstory/recommend?desktop=true&limit=10&action=down&page_number=1"),
                 str::to_owned,
             );
-            gather_recommend(&url, get)
+            gather_recommend(&url, seen, get)
         }
         Target::Search(query) => {
             let url = next.map_or_else(
@@ -538,14 +543,16 @@ pub(crate) fn fetch(target: &Target, next: Option<&str>, cookie: &str) -> Result
 /// 推荐一页显示多少条。
 pub(crate) const RECOMMEND_PAGE: usize = 20;
 
-/// 一页推荐最多连着请求几批：接口不管 `limit` 填多少每批只给 6 条左右，凑够
-/// [`RECOMMEND_PAGE`] 条要请求几次；某批是空的也不会一直请求下去。
-const RECOMMEND_BATCHES: usize = 6;
+/// 一页推荐最多连着请求几批：接口不管 `limit` 填多少每批只给 6 条左右，跳过看过的之后凑够
+/// [`RECOMMEND_PAGE`] 条要请求几次；全是看过的也不会一直请求下去。
+const RECOMMEND_BATCHES: usize = 10;
 
-/// 从 `url` 起连着取推荐，凑够 [`RECOMMEND_PAGE`] 条（按 id 去重）合成一页，下一页地址是最后
-/// 一批给出的。第一批失败时返回错误；之后某批失败就停下，用已取到的，下一页从失败的那批重新取。
+/// 从 `url` 起连着取推荐，跳过 `seen` 认出的和重复的，凑够 [`RECOMMEND_PAGE`] 条合成一页，
+/// 下一页地址是最后一批给出的。第一批失败时返回错误；之后某批失败就停下，用已取到的，下一页从
+/// 失败的那批重新取。
 pub(crate) fn gather_recommend(
     url: &str,
+    seen: impl Fn(&Item) -> bool,
     mut get: impl FnMut(&str) -> Result<Value, String>,
 ) -> Result<Page, String> {
     let mut items: Vec<Item> = Vec::new();
@@ -567,7 +574,7 @@ pub(crate) fn gather_recommend(
             unreachable!("recommend_page always returns Page::Recommend");
         };
         for item in more {
-            if !items.iter().any(|i| i.kind == item.kind && i.id == item.id) {
+            if !seen(&item) && !items.iter().any(|i| i.kind == item.kind && i.id == item.id) {
                 items.push(item);
             }
         }

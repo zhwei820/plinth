@@ -5,7 +5,7 @@
 //! 新的知乎标签中打开；页面中的操作（下一页、收藏、展开、投票、评论）是 [`page::SCHEME`] 开头的
 //! 链接。操作改变页面时按同一个文档 id 重排，预览按 id 记住的滚动位置保留，不会跳动。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc;
 
 use plinth_editor::Reading;
@@ -96,6 +96,8 @@ pub(crate) struct Zhihu {
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     /// 最近关掉的、取回过内容的推荐页；留空回车再打开知乎时原样恢复。
     closed: Option<Closed>,
+    /// 首页推荐中出现过的条目，之后的推荐不再显示。
+    seen: Seen,
     /// 本窗口打开过知乎：退出时才写缓存，免得没开过知乎的窗口把别的窗口留下的缓存清掉。
     touched: bool,
 }
@@ -107,6 +109,94 @@ struct Cached {
     tabs: Vec<CachedTab>,
     /// 最近关掉的推荐页。
     closed: Option<CachedTab>,
+}
+
+/// 首页推荐中最多记住多少条出现过的；更早的忘掉，可能再被推荐。
+const SEEN_LIMIT: usize = 5000;
+
+/// 首页推荐中出现过的条目（[`page::key`]），记在 `file` 中（每行一条，先出现的在前），
+/// 第一次用到时读入；多个窗口共用这个文件，写之前先并入文件中别的窗口记下的。
+#[derive(Default)]
+struct Seen {
+    file: Option<PathBuf>,
+    loaded: bool,
+    order: VecDeque<String>,
+    keys: HashSet<String>,
+}
+
+impl Seen {
+    fn new(file: Option<PathBuf>) -> Self {
+        Self {
+            file,
+            ..Self::default()
+        }
+    }
+
+    fn contains(&self, item: &api::Item) -> bool {
+        self.keys.contains(&page::key(item.kind, &item.id))
+    }
+
+    fn insert(&mut self, key: String) {
+        if self.keys.insert(key.clone()) {
+            self.order.push_back(key);
+        }
+        while self.order.len() > SEEN_LIMIT {
+            if let Some(old) = self.order.pop_front() {
+                self.keys.remove(&old);
+            }
+        }
+    }
+
+    /// 并入文件中记下的。
+    fn load(&mut self) {
+        self.loaded = true;
+        let Some(file) = &self.file else {
+            return;
+        };
+        match plinth_backend::fs::read_to_string(file) {
+            Ok(text) => {
+                for key in text.lines().filter(|l| !l.is_empty()) {
+                    self.insert(key.to_owned());
+                }
+            }
+            Err(e) if plinth_backend::fs::is_absent(&e) => {}
+            Err(e) => eprintln!("plinth: zhihu: failed to read {}: {e}", file.display()),
+        }
+    }
+
+    fn ensure_loaded(&mut self) {
+        if !self.loaded {
+            self.load();
+        }
+    }
+
+    /// 记下 `keys` 并写回文件；写之前应先 [`Seen::load`]，免得盖掉别的窗口记下的。
+    fn record(&mut self, keys: impl IntoIterator<Item = String>) {
+        for key in keys {
+            self.insert(key);
+        }
+        let Some(file) = &self.file else {
+            return;
+        };
+        let mut text = String::new();
+        for key in &self.order {
+            text.push_str(key);
+            text.push('\n');
+        }
+        let written = file
+            .parent()
+            .map_or(Ok(()), plinth_backend::fs::create_dir_all)
+            .and_then(|()| plinth_backend::fs::write(file, text));
+        if let Err(e) = written {
+            eprintln!("plinth: zhihu: failed to save {}: {e}", file.display());
+        }
+    }
+
+    /// 给后台取回用的副本：判断条目是否出现过。
+    fn snapshot(&self) -> impl Fn(&api::Item) -> bool + Send + 'static {
+        let keys = self.keys.clone();
+        move |item| keys.contains(&page::key(item.kind, &item.id))
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -135,6 +225,7 @@ impl Default for Zhihu {
             saved: mpsc::channel(),
             done: mpsc::channel(),
             closed: None,
+            seen: Seen::new(zhihu_file("seen.txt")),
             touched: false,
         }
     }
@@ -249,9 +340,11 @@ impl App {
 
     fn fetch_zhihu(&mut self, id: DocumentId, target: Target, at: Option<String>) {
         let sender = self.zhihu.fetched.0.clone();
+        self.zhihu.seen.ensure_loaded();
+        let seen = self.zhihu.seen.snapshot();
         self.spawn_blocking_then(UserEvent::Zhihu, move || {
-            let result =
-                api::read_cookie().and_then(|cookie| api::fetch(&target, at.as_deref(), &cookie));
+            let result = api::read_cookie()
+                .and_then(|cookie| api::fetch(&target, at.as_deref(), seen, &cookie));
             let _ = sender.send((id, target, result));
         });
     }
@@ -431,10 +524,17 @@ impl App {
 
     /// 在标签 `id` 中显示取回的一页（或失败说明），清掉展开和评论；是首页推荐且有下一页时
     /// 提前取回下一页。
-    fn show_zhihu_page(&mut self, id: DocumentId, result: Result<Page, String>) {
+    fn show_zhihu_page(&mut self, id: DocumentId, mut result: Result<Page, String>) {
         let Some(tab) = self.zhihu.tabs.get_mut(&id) else {
             return;
         };
+        // 后台取回时用的是当时的副本，期间别的推荐标签显示过的这里再滤一次。
+        if let Ok(Page::Recommend { items, .. }) = &mut result {
+            let seen = &mut self.zhihu.seen;
+            seen.load();
+            items.retain(|item| !seen.contains(item));
+            seen.record(items.iter().map(|item| page::key(item.kind, &item.id)));
+        }
         tab.view = page::View::default();
         tab.prefetch = None;
         let text = match &result {
@@ -475,9 +575,11 @@ impl App {
             wanted: false,
         });
         let sender = self.zhihu.prefetched.0.clone();
+        self.zhihu.seen.ensure_loaded();
+        let seen = self.zhihu.seen.snapshot();
         self.spawn_blocking_then(UserEvent::Zhihu, move || {
             let result = api::read_cookie()
-                .and_then(|cookie| api::fetch(&Target::Recommend, Some(&at), &cookie));
+                .and_then(|cookie| api::fetch(&Target::Recommend, Some(&at), seen, &cookie));
             let _ = sender.send((id, at, result));
         });
     }
@@ -903,10 +1005,15 @@ impl App {
 
 /// 知乎标签缓存的位置，和 Cookie 放在一起；测试中不读写用户目录。
 fn session_file() -> Option<PathBuf> {
+    zhihu_file("session.json")
+}
+
+/// 与 Cookie 同目录（`~/.config/zhihu/`）的 `name`；测试中没有。
+fn zhihu_file(name: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(api::cookie_file()?.with_file_name("session.json"))
+    Some(api::cookie_file()?.with_file_name(name))
 }
 
 fn closed_from(saved: CachedTab) -> Closed {
