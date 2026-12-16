@@ -392,8 +392,10 @@ fn closed_recommend_comes_back_on_blank_open() {
     app.remove_tabs(&[answer]);
     assert!(app.editor.documents.is_empty());
 
-    // 留空回车：恢复关掉的推荐页，不重新取回。
+    // 留空回车：恢复关掉的推荐页，不重新取回；从空标签页打开时替换它，不另开。
+    app.new_tab();
     app.submit_zhihu("");
+    assert_eq!(app.editor.documents.len(), 1);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.title.as_deref(), Some("知乎推荐"));
     let tab = &app.zhihu.tabs[&doc.id];

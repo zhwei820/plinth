@@ -301,9 +301,7 @@ impl App {
         if refetch {
             tab.prefetch = None;
         }
-        let index = self
-            .editor
-            .open_reading(&title, Reading::Ready(text.into()));
+        let index = self.open_zhihu_tab(&title, Reading::Ready(text.into()));
         let id = self.editor.documents[index].id;
         self.preview.markdown.preset_scroll(id, scroll);
         self.zhihu.tabs.insert(id, tab);
@@ -320,9 +318,7 @@ impl App {
         self.zhihu
             .tabs
             .retain(|id, _| documents.iter().any(|d| d.id == *id));
-        let index = self
-            .editor
-            .open_reading(t!("zhihu-title"), Reading::Loading);
+        let index = self.open_zhihu_tab(t!("zhihu-title"), Reading::Loading);
         let id = self.editor.documents[index].id;
         self.zhihu.tabs.insert(
             id,
@@ -336,6 +332,21 @@ impl App {
         );
         self.activate_tab(index);
         self.fetch_zhihu(id, target, None);
+    }
+
+    /// 新开阅读标签显示 `reading`，返回其序号；当前是空标签页时原地替换它，不另开。
+    fn open_zhihu_tab(&mut self, title: &str, reading: Reading) -> usize {
+        let blank = (self.editor.active())
+            .is_some_and(|d| d.reading == Some(Reading::NewTab))
+            .then(|| self.replaceable_active_tab())
+            .flatten();
+        let index = self.editor.open_reading(title, reading);
+        let Some((old, _)) = blank else {
+            return index;
+        };
+        let id = self.editor.documents[index].id;
+        self.replace_preview_tab(old, index);
+        self.editor.index_of(id).unwrap_or(index)
     }
 
     fn fetch_zhihu(&mut self, id: DocumentId, target: Target, at: Option<String>) {
