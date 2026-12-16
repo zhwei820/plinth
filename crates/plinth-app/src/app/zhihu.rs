@@ -526,7 +526,7 @@ impl App {
                         link
                     }
                 };
-                if let Err(e) = system::open_url(&url) {
+                if let Err(e) = crate::system::open_url(&url) {
                     self.flash(t!(
                         "preview-markdown-link-open-failed",
                         error = e.to_string()
