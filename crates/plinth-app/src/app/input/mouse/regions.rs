@@ -309,22 +309,21 @@ impl App {
     /// 不打开文件、不拖动。按在已经多选的一行上时先保留选区，好拖动全部；松开时没有拖动才只选
     /// 这一行。
     pub(super) fn click_tree(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Tree;
-        let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
-
-        // 点在最后一行下面的空白处：不选中任何一项；笔记库侧栏下回到主页，
-        // 其余工作区双击在根目录新建文件。
+        // 点在最后一行下面的空白处：笔记库侧栏下不产生任何动作；其余工作区不选中
+        // 任何一项，双击在根目录新建文件。
         if self.tree_blank_at(y) {
+            if self.notebook_sidebar() {
+                self.click_count(x, y);
+                return;
+            }
+            self.focus = Focus::Tree;
             let count = self.click_count(x, y);
+            let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
             if let Some(ws) = &mut self.editor.workspace {
                 if command || shift {
                     return;
                 }
                 ws.select(None);
-                if self.notebook_sidebar() {
-                    self.browse_library();
-                    return;
-                }
                 if count == 2 {
                     self.start_new_entry(false);
                 }
@@ -332,6 +331,8 @@ impl App {
             return;
         }
 
+        self.focus = Focus::Tree;
+        let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
         let Some(index) = self.tree_row_at(y) else {
             return;
         };

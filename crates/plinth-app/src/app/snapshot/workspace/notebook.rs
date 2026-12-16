@@ -879,14 +879,16 @@ fn shoot_notebook_navigation() {
 }
 
 #[test]
-fn clicking_blank_sidebar_area_returns_to_library_home() {
-    let (mut app, root) = note_app("minc-sidebar-blank-home");
+fn clicking_blank_sidebar_area_does_nothing() {
+    let (mut app, root) = note_app("minc-sidebar-blank-noop");
     let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
 
     app.open_path(&note);
     paint(&mut app);
     assert!(!app.library_shown());
+    let selected = app.editor.workspace.as_ref().unwrap().selected;
+    assert!(selected.is_some());
 
     let tree = app.layout.tree;
     let blank = (
@@ -894,28 +896,37 @@ fn clicking_blank_sidebar_area_returns_to_library_home() {
         tree.bottom() - crate::app::workspace::notebook::FOOTER - 12.0,
     );
     assert!(app.tree_blank_at(blank.1));
+    let active = app.editor.active().map(|d| d.id);
+    let focus = app.focus;
+    let library_folder = app.library.folder.clone();
 
-    // 从笔记点击侧栏空白处：回到笔记库主页并取消文件树选中。
+    // 从笔记点击侧栏空白处：不回到笔记库主页，选区、活动标签和焦点都不变。
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
-    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
+    assert!(!app.library_shown());
+    assert_eq!(app.library.folder, library_folder);
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, selected);
+    assert_eq!(app.editor.active().map(|d| d.id), active);
+    assert_eq!(app.focus, focus);
 
-    // 从子目录点击侧栏空白处：同样回到笔记库根目录主页，双击不弹出新建输入框。
+    // 从子目录点击侧栏空白处：仍停在子目录，双击也不弹出新建输入框。
     let row = row_of(&app, "Recipes");
     let at = tree_row_center(&app, row);
     click(&mut app, at);
     paint(&mut app);
     assert_eq!(app.library.folder.as_ref(), Some(&folder));
+    let shown = app.library_shown();
+    let selected = app.editor.workspace.as_ref().unwrap().selected;
+    let active = app.editor.active().map(|d| d.id);
 
     app.pointer.last_click = None;
     click(&mut app, blank);
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
-    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
+    assert_eq!(app.library_shown(), shown);
+    assert_eq!(app.library.folder.as_ref(), Some(&folder));
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, selected);
+    assert_eq!(app.editor.active().map(|d| d.id), active);
     assert!(app.panels.name_input.is_none());
 
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
