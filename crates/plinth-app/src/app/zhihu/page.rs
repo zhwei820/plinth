@@ -472,6 +472,7 @@ pub(crate) fn image_urls(text: &str) -> Vec<std::ops::Range<usize>> {
 /// 回答、文章正文的 HTML 转成 Markdown：图片取原图地址，公式图片换回公式，去掉知乎的外链跳转。
 pub(crate) fn html_to_markdown(html: &str) -> String {
     let html = strip_element(html, "noscript");
+    let html = rewrite_videos(&html);
     let mut formulas = Vec::new();
     let html = rewrite_images(&html, &mut formulas);
     let mut text = plinth_preview::markdown::from_html::from_html(&html).text;
@@ -652,6 +653,44 @@ fn rewrite_images(html: &str, formulas: &mut Vec<String>) -> String {
             ));
         }
         rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 把视频卡片（`<a class="video-box" …>`）换成封面图和一行播放链接，都指向
+/// `https://www.zhihu.com/video/<id>`：原卡片转出来是封面加一长串地址，看不出是视频。
+fn rewrite_videos(html: &str) -> String {
+    const OPEN: &str = "<a class=\"video-box\"";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find(OPEN) {
+        out.push_str(&rest[..at]);
+        let card = &rest[at..];
+        let (Some(tag_end), Some(end)) = (card.find('>'), card.find("</a>")) else {
+            out.push_str(card);
+            return out;
+        };
+        let tag = &card[..=tag_end];
+        rest = &card[end + "</a>".len()..];
+        let Some(id) = attribute(tag, "data-lens-id") else {
+            out.push_str(&card[..end + "</a>".len()]);
+            continue;
+        };
+        let url = format!("https://www.zhihu.com/video/{id}");
+        let name = attribute(tag, "data-name").unwrap_or_default();
+        let label = if name.is_empty() {
+            t!("zhihu-play-video").to_owned()
+        } else {
+            t!("zhihu-play-video-named", name = name)
+        };
+        out.push_str("<p>");
+        if let Some(poster) = attribute(tag, "data-poster").filter(|p| p.starts_with("http")) {
+            out.push_str(&format!(
+                "<a href=\"{url}\"><img src=\"{poster}\" alt=\"{name}\"></a><br>"
+            ));
+        }
+        out.push_str(&format!("<a href=\"{url}\">▶ {label}</a></p>"));
     }
     out.push_str(rest);
     out

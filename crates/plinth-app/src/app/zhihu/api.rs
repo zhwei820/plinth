@@ -777,6 +777,36 @@ pub(crate) fn download(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// 知乎视频链接（`www.zhihu.com/video/<id>` 或 `video.zhihu.com/video/<id>`）中的视频 id。
+///
+/// 这类网页播放不了：`www` 的跳转把没替换的 `?$args` 带进地址，跳到的播放页取不到视频。
+pub(crate) fn video_id(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let rest = ["www.zhihu.com/video/", "zhihu.com/video/", "video.zhihu.com/video/"]
+        .into_iter()
+        .find_map(|prefix| rest.strip_prefix(prefix))?;
+    let id = rest.split(['?', '#', '/']).next()?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+/// 视频文件的地址。地址带的签名约一小时过期，要在播放时取。
+pub(crate) fn video_url(id: &str) -> Result<String, String> {
+    let body = download(&format!("https://lens.zhihu.com/api/v4/videos/{id}"))?;
+    let json: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+    play_url(&json).ok_or_else(|| t!("zhihu-video-unavailable").to_owned())
+}
+
+/// 视频接口应答中最清晰的一档地址。
+pub(crate) fn play_url(json: &Value) -> Option<String> {
+    ["FHD", "HD", "SD", "LD"]
+        .into_iter()
+        .filter_map(|q| json["playlist"][q]["play_url"].as_str())
+        .find(|url| url.starts_with("https://"))
+        .map(str::to_owned)
+}
+
 fn escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")

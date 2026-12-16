@@ -63,6 +63,11 @@ enum Done {
         liked: bool,
         result: Result<(), String>,
     },
+    /// 取视频文件地址：成功时在浏览器中打开文件，失败时打开原链接 `link`。
+    Video {
+        link: String,
+        result: Result<String, String>,
+    },
 }
 
 /// 一个知乎标签显示的内容。
@@ -513,6 +518,21 @@ impl App {
                 }
             }
             Done::Liked { .. } => {}
+            Done::Video { link, result } => {
+                let url = match result {
+                    Ok(url) => url,
+                    Err(error) => {
+                        self.notify(NoticeKind::Error, t!("zhihu-video-failed", error = error));
+                        link
+                    }
+                };
+                if let Err(e) = system::open_url(&url) {
+                    self.flash(t!(
+                        "preview-markdown-link-open-failed",
+                        error = e.to_string()
+                    ));
+                }
+            }
             Done::Posted { doc, key, result } => match result {
                 Ok(()) => {
                     self.flash(t!("zhihu-comment-posted"));
@@ -802,6 +822,11 @@ impl App {
 
     /// 处理预览中点到的链接：知乎标签中的操作链接和知乎内容链接由这里处理，返回是否已处理。
     pub(in crate::app) fn zhihu_link(&mut self, url: &str) -> bool {
+        // 收藏的笔记里也有视频链接，不限于知乎标签。
+        if let Some(video) = api::video_id(url) {
+            self.play_zhihu_video(url.to_owned(), video.to_owned());
+            return true;
+        }
         let Some(id) = self.active_zhihu() else {
             return false;
         };
@@ -816,6 +841,15 @@ impl App {
             }
             None => false,
         }
+    }
+
+    fn play_zhihu_video(&mut self, link: String, video: String) {
+        self.flash(t!("zhihu-video-opening"));
+        let sender = self.zhihu.done.0.clone();
+        self.spawn_blocking_then(UserEvent::Zhihu, move || {
+            let result = api::video_url(&video);
+            let _ = sender.send(Done::Video { link, result });
+        });
     }
 
     fn zhihu_op(&mut self, id: DocumentId, op: &str) {
