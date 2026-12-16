@@ -234,8 +234,8 @@ impl App {
         self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
     }
 
-    /// 同 [`App::show_confirm`]，红字的确认按钮在 macOS 上也按 ↩ 触发：关闭窗口、退出这类
-    /// 用户刚刚主动发起的操作，确认时不必再去点按钮。
+    /// 同 [`App::show_confirm`]，红字的确认按钮在 macOS 上也按 ↩ 触发：关闭窗口、退出、移到
+    /// 废纸篓这类用户刚刚主动发起（或可以恢复）的操作，确认时不必再去点按钮。
     pub(in crate::app) fn show_close_confirm(
         &mut self,
         message: &str,

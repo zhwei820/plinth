@@ -861,7 +861,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。
+    /// 删除前先确认（↩ 即确认），确认后移到废纸篓。
     pub(in crate::app) fn ask_delete(&mut self, path: &Path) {
         self.ask_delete_all(vec![path.to_path_buf()], false);
     }
@@ -880,9 +880,13 @@ impl App {
 
         if self.window.handle.is_some() {
             let (message, detail, button) = self.delete_prompt(&paths, permanent);
-            self.show_confirm(&message, &detail, &button, move |ok| {
-                ok.then(|| UserEvent::Delete(paths.clone(), permanent))
-            });
+            let done = move |ok: bool| ok.then(|| UserEvent::Delete(paths.clone(), permanent));
+            // 移到废纸篓可以恢复，↩ 直接确认；永久删除仍要点按钮。
+            if permanent {
+                self.show_confirm(&message, &detail, &button, done);
+            } else {
+                self.show_close_confirm(&message, &detail, &button, done);
+            }
             return;
         }
 
