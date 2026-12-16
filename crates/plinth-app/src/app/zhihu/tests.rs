@@ -711,3 +711,46 @@ fn saving_into_a_git_workspace_commits_the_new_note() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn video_cards_become_a_poster_and_a_play_link() {
+    let html = r#"<p>前文</p><a class="video-box" href="https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/2108290502189699262" target="_blank" data-video-id="" data-video-playable="true" data-name="按摩" data-poster="https://pica.zhimg.com/v2-f5.jpg?source=382ee89a" data-lens-id="2108290502189699262"><img class="thumbnail" src="https://pica.zhimg.com/v2-f5.jpg?source=382ee89a"/><span class="content"><span class="title">按摩<span class="z-ico-extern-gray"></span></span><span class="url"><span class="z-ico-video"></span>https://www.zhihu.com/video/2108290502189699262</span></span></a><p>后文</p>"#;
+    let md = page::html_to_markdown(html);
+    let url = "https://www.zhihu.com/video/2108290502189699262";
+    assert!(
+        md.contains(&format!("[![按摩](https://pica.zhimg.com/v2-f5.jpg?source=382ee89a)]({url})")),
+        "{md}"
+    );
+    assert!(md.contains(&format!("({url})")), "{md}");
+    assert!(md.contains("▶"), "{md}");
+    assert!(md.contains("按摩"), "{md}");
+    assert_eq!(md.matches(url).count(), 2, "{md}");
+    assert!(md.contains("前文") && md.contains("后文"), "{md}");
+}
+
+#[test]
+fn video_links_name_the_video() {
+    assert_eq!(
+        api::video_id("https://www.zhihu.com/video/2108290502189699262"),
+        Some("2108290502189699262")
+    );
+    assert_eq!(
+        api::video_id("https://video.zhihu.com/video/123?$args"),
+        Some("123")
+    );
+    assert_eq!(api::video_id("https://www.zhihu.com/zvideo/123"), None);
+    assert_eq!(api::video_id("https://www.zhihu.com/video/abc"), None);
+}
+
+#[test]
+fn the_clearest_video_file_is_played() {
+    let json = json!({"playlist": {
+        "LD": {"play_url": "https://vdn3.vzuu.com/LD/a.mp4"},
+        "HD": {"play_url": "https://vdn3.vzuu.com/HD/a.mp4"}
+    }});
+    assert_eq!(
+        api::play_url(&json).as_deref(),
+        Some("https://vdn3.vzuu.com/HD/a.mp4")
+    );
+    assert_eq!(api::play_url(&json!({"playlist": {}})), None);
+}
