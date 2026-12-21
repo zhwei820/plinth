@@ -38,6 +38,19 @@ fn targets_come_from_links_or_search_words() {
         Target::from_input("rust 学习"),
         Target::Search("rust 学习".into())
     );
+    assert_eq!(
+        Target::from_input("https://www.zhihu.com/column/c_1897462341605511519"),
+        Target::Column("c_1897462341605511519".into())
+    );
+    assert_eq!(
+        Target::from_url("https://zhuanlan.zhihu.com/c_42?from=x"),
+        Some(Target::Column("c_42".into()))
+    );
+    assert_eq!(Target::from_url("https://zhuanlan.zhihu.com/write"), None);
+    assert_eq!(
+        Target::from_url("https://www.zhihu.com/column/a%2F..%2Fb"),
+        None
+    );
     assert_eq!(Target::from_url("https://www.zhihu.com/people/abc"), None);
     assert_eq!(Target::from_url("https://evil.com/question/123"), None);
 }
@@ -755,4 +768,25 @@ fn the_clearest_video_file_is_played() {
         Some("https://vdn3.vzuu.com/HD/a.mp4")
     );
     assert_eq!(api::play_url(&json!({"playlist": {}})), None);
+}
+
+#[test]
+fn columns_list_their_articles_and_page_on_over_https() {
+    let data = json!({
+        "paging": {"is_end": false, "next": "http://www.zhihu.com/api/v4/columns/c_1/items?limit=10&offset=10"},
+        "data": [{"type": "article", "id": "2113366532159959257", "title": "一模详解",
+                  "excerpt": "摘要", "content": "<p>正文</p>", "voteup_count": 49, "created": 1_797_642_073}]
+    });
+    let page = api::column_page("浅谈高中数学".into(), &data);
+    assert_eq!(
+        page.next(),
+        Some("https://www.zhihu.com/api/v4/columns/c_1/items?limit=10&offset=10")
+    );
+    assert_eq!(page::title(&page), "知乎专栏：浅谈高中数学");
+    let text = page::render(&page, &page::View::default());
+    assert!(
+        text.contains("[一模详解](https://zhuanlan.zhihu.com/p/2113366532159959257)"),
+        "{text}"
+    );
+    assert!(page.find(Kind::Article, "2113366532159959257").is_some());
 }

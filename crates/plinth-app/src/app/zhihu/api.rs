@@ -49,6 +49,8 @@ pub(crate) enum Target {
     Question(String),
     Answer(String),
     Article(String),
+    /// 专栏，id 如 `c_1897462341605511519`。
+    Column(String),
 }
 
 impl Target {
@@ -61,7 +63,7 @@ impl Target {
         Self::from_url(input).unwrap_or_else(|| Self::Search(input.to_owned()))
     }
 
-    /// 知乎问题、回答、专栏文章的链接；其他链接返回 `None`。
+    /// 知乎问题、回答、专栏文章、专栏的链接；其他链接返回 `None`。
     pub(crate) fn from_url(url: &str) -> Option<Self> {
         let rest = url
             .strip_prefix("https://")
@@ -72,6 +74,15 @@ impl Target {
         let id = |s: &str| {
             (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.to_owned())
         };
+        // 专栏 id 会拼进接口地址，只收字母、数字、`_`、`-`。
+        let column = |s: &str| {
+            (!s.is_empty())
+                .then_some(s)
+                .filter(|s| {
+                    (s.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                })
+                .map(str::to_owned)
+        };
         match (host, parts.as_slice()) {
             ("www.zhihu.com" | "zhihu.com", ["question", _, "answer", a, ..]) => {
                 id(a).map(Self::Answer)
@@ -79,6 +90,8 @@ impl Target {
             ("www.zhihu.com" | "zhihu.com", ["answer", a, ..]) => id(a).map(Self::Answer),
             ("www.zhihu.com" | "zhihu.com", ["question", q, ..]) => id(q).map(Self::Question),
             ("zhuanlan.zhihu.com", ["p", p, ..]) => id(p).map(Self::Article),
+            ("www.zhihu.com" | "zhihu.com", ["column", c, ..]) => column(c).map(Self::Column),
+            ("zhuanlan.zhihu.com", [c]) if c.starts_with("c_") => column(c).map(Self::Column),
             _ => None,
         }
     }
@@ -288,6 +301,12 @@ pub(crate) enum Page {
     },
     /// 单篇回答或文章。
     Single(Item),
+    /// 专栏里的文章，新的在前。
+    Column {
+        title: String,
+        items: Vec<Item>,
+        next: Option<String>,
+    },
 }
 
 impl Page {
@@ -295,7 +314,8 @@ impl Page {
         match self {
             Self::Recommend { next, .. }
             | Self::Search { next, .. }
-            | Self::Question { next, .. } => next.as_deref(),
+            | Self::Question { next, .. }
+            | Self::Column { next, .. } => next.as_deref(),
             Self::Single(_) => None,
         }
     }
@@ -306,7 +326,8 @@ impl Page {
             Self::Single(item) => Some(item),
             Self::Question { answers, .. }
             | Self::Recommend { items: answers, .. }
-            | Self::Search { items: answers, .. } => answers.iter().find(|a| a.id == id),
+            | Self::Search { items: answers, .. }
+            | Self::Column { items: answers, .. } => answers.iter().find(|a| a.id == id),
         }
         .filter(|item| item.kind == kind && item.id == id && item.content.is_some())
     }
@@ -317,7 +338,8 @@ impl Page {
             Self::Single(item) => std::slice::from_mut(item),
             Self::Question { answers: items, .. }
             | Self::Recommend { items, .. }
-            | Self::Search { items, .. } => items.as_mut_slice(),
+            | Self::Search { items, .. }
+            | Self::Column { items, .. } => items.as_mut_slice(),
         };
         items.iter_mut().find(|i| i.kind == kind && i.id == id)
     }
@@ -536,6 +558,32 @@ pub(crate) fn fetch(
                 .map(Page::Single)
                 .ok_or_else(|| t!("zhihu-unexpected").to_owned())
         }
+        Target::Column(id) => {
+            let url = next.map_or_else(
+                || format!("{WWW}/api/v4/columns/{id}/items?limit=10&offset=0"),
+                str::to_owned,
+            );
+            let data = get(&url)?;
+            // 标题只是锦上添花，取不到时用专栏 id。
+            let title = get(&format!("{WWW}/api/v4/columns/{id}"))
+                .ok()
+                .map(|c| text(&c["title"]))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| id.clone());
+            Ok(column_page(title, &data))
+        }
+    }
+}
+
+/// 专栏文章列表接口的应答。翻页地址给的是 `http://`，换成 `https://`：Cookie 只发 HTTPS。
+pub(crate) fn column_page(title: String, data: &Value) -> Page {
+    Page::Column {
+        title,
+        items: list(data).filter_map(Item::from_json).collect(),
+        next: next_page(data).map(|n| match n.strip_prefix("http://") {
+            Some(rest) => format!("https://{rest}"),
+            None => n,
+        }),
     }
 }
 

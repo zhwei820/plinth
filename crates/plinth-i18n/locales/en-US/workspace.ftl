@@ -571,6 +571,7 @@ zhihu-prompt-placeholder = Paste a question, answer or article link, or type to 
 zhihu-prompt-hint = Press Enter on empty for recommendations
 zhihu-recommend-title = Zhihu Recommended
 zhihu-search-title = Zhihu Search: { $query }
+zhihu-column-title = Zhihu Column: { $title }
 zhihu-question-stats = { $answers } answers · { $followers } followers
 zhihu-voteup = { $count } upvotes
 zhihu-comments = { $count } comments

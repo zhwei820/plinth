@@ -49,6 +49,7 @@ pub(crate) fn title(page: &Page) -> String {
         Page::Search { query, .. } => t!("zhihu-search-title", query = query.as_str()),
         Page::Question { question, .. } => question.title.clone(),
         Page::Single(item) => item.title.clone(),
+        Page::Column { title, .. } => t!("zhihu-column-title", title = title.as_str()),
     }
 }
 
@@ -64,6 +65,13 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
             out.push_str(&format!(
                 "# {}\n\n",
                 inline(&t!("zhihu-search-title", query = query.as_str()))
+            ));
+            push_list(&mut out, items, view);
+        }
+        Page::Column { title, items, .. } => {
+            out.push_str(&format!(
+                "# {}\n\n",
+                inline(&t!("zhihu-column-title", title = title.as_str()))
             ));
             push_list(&mut out, items, view);
         }
@@ -148,7 +156,7 @@ pub(crate) fn parse_key(key: &str) -> Option<(Kind, &str)> {
     (!id.is_empty() && !id.contains('/')).then_some((kind, id))
 }
 
-/// 回答、文章的列表（推荐、搜索结果）；空时说明没有内容。
+/// 回答、文章的列表（推荐、搜索结果、专栏）；空时说明没有内容。
 ///
 /// 带正文的条目在摘要后有「展开全文」，展开后在原处显示全文（列表项内缩进两格）。每项下面是
 /// 赞同、评论等操作，打开的评论接在后面。

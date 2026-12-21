@@ -469,6 +469,7 @@ zhihu-prompt-placeholder = 粘贴问题、回答或文章链接，或输入关�
 zhihu-prompt-hint = 留空回车打开推荐
 zhihu-recommend-title = 知乎推荐
 zhihu-search-title = 知乎搜索：{ $query }
+zhihu-column-title = 知乎专栏：{ $title }
 zhihu-question-stats = { $answers } 个回答 · { $followers } 人关注
 zhihu-voteup = { $count } 赞同
 zhihu-comments = { $count } 条评论
