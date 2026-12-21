@@ -427,7 +427,24 @@ pub(crate) fn note(item: &Item, saved: &str) -> String {
 
 /// 收藏的文件名（不含扩展名）：标题与作者，去掉文件名中不能用的字符。
 pub(crate) fn file_stem(item: &Item) -> String {
-    let raw = format!("{} - {}", item.title, author_name(item));
+    let stem = safe_name(&format!("{} - {}", item.title, author_name(item)));
+    if stem.is_empty() {
+        format!("{}-{}", item.kind.name(), item.id)
+    } else {
+        stem
+    }
+}
+
+/// 收藏时存放的子目录：专栏里的条目放到以专栏名命名的目录，其他页面为 `None`。
+pub(crate) fn save_folder(page: &Page) -> Option<String> {
+    match page {
+        Page::Column { title, .. } => Some(safe_name(title)).filter(|n| !n.is_empty()),
+        _ => None,
+    }
+}
+
+/// 可作文件或目录名的 `raw`：去掉路径与控制字符、首尾的点，最多 80 个字符；可能为空。
+fn safe_name(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| {
@@ -440,12 +457,7 @@ pub(crate) fn file_stem(item: &Item) -> String {
         .collect();
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let cleaned = cleaned.trim_matches('.').trim();
-    let stem: String = cleaned.chars().take(80).collect();
-    if stem.is_empty() {
-        format!("{}-{}", item.kind.name(), item.id)
-    } else {
-        stem
-    }
+    cleaned.chars().take(80).collect()
 }
 
 /// Markdown 中的图片地址（`![alt](url)`）：返回每个地址在 `text` 中的字节范围，按出现顺序。

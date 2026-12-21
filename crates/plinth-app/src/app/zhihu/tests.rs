@@ -789,4 +789,9 @@ fn columns_list_their_articles_and_page_on_over_https() {
         "{text}"
     );
     assert!(page.find(Kind::Article, "2113366532159959257").is_some());
+    assert_eq!(page::save_folder(&page).as_deref(), Some("浅谈高中数学"));
+    let page = api::column_page("a/b:..".into(), &data);
+    assert_eq!(page::save_folder(&page).as_deref(), Some("a b"));
+    let page = api::column_page("..".into(), &data);
+    assert_eq!(page::save_folder(&page), None);
 }

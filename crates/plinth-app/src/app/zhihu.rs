@@ -983,11 +983,12 @@ impl App {
                 });
             }
             "save" => {
-                let item = page::parse_key(rest)
-                    .and_then(|(kind, item)| tab.page.as_ref()?.find(kind, item))
-                    .cloned();
-                if let Some(item) = item {
-                    self.save_zhihu(item);
+                let saving = tab.page.as_ref().and_then(|page| {
+                    let (kind, item) = page::parse_key(rest)?;
+                    Some((page.find(kind, item)?.clone(), page::save_folder(page)))
+                });
+                if let Some((item, folder)) = saving {
+                    self.save_zhihu(item, folder);
                 }
             }
             _ => {}
@@ -1027,8 +1028,9 @@ impl App {
         }
     }
 
-    /// 在后台把 `item` 存为工作区 `知乎/` 目录中的 Markdown，图片下载到旁边的 `assets/`。
-    fn save_zhihu(&mut self, item: api::Item) {
+    /// 在后台把 `item` 存为工作区 `知乎/`（有 `sub` 时为 `知乎/<sub>/`）中的 Markdown，
+    /// 图片下载到旁边的 `assets/`。
+    fn save_zhihu(&mut self, item: api::Item, sub: Option<String>) {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             self.notify(NoticeKind::Warning, t!("zhihu-save-no-workspace"));
             return;
@@ -1039,7 +1041,7 @@ impl App {
         self.flash(t!("zhihu-saving"));
         self.spawn_blocking_then(UserEvent::Zhihu, move || {
             let _ = sender.send(write_note(
-                &root.join(FOLDER),
+                &sub.map_or_else(|| root.join(FOLDER), |sub| root.join(FOLDER).join(sub)),
                 &item,
                 &saved,
                 &api::download,
