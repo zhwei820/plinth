@@ -718,7 +718,9 @@ fn video_cards_become_a_poster_and_a_play_link() {
     let md = page::html_to_markdown(html);
     let url = "https://www.zhihu.com/video/2108290502189699262";
     assert!(
-        md.contains(&format!("[![按摩](https://pica.zhimg.com/v2-f5.jpg?source=382ee89a)]({url})")),
+        md.contains(&format!(
+            "[![按摩](https://pica.zhimg.com/v2-f5.jpg?source=382ee89a)]({url})"
+        )),
         "{md}"
     );
     assert!(md.contains(&format!("({url})")), "{md}");

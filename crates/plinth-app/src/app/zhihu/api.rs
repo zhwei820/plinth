@@ -784,9 +784,13 @@ pub(crate) fn video_id(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
-    let rest = ["www.zhihu.com/video/", "zhihu.com/video/", "video.zhihu.com/video/"]
-        .into_iter()
-        .find_map(|prefix| rest.strip_prefix(prefix))?;
+    let rest = [
+        "www.zhihu.com/video/",
+        "zhihu.com/video/",
+        "video.zhihu.com/video/",
+    ]
+    .into_iter()
+    .find_map(|prefix| rest.strip_prefix(prefix))?;
     let id = rest.split(['?', '#', '/']).next()?;
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
