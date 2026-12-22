@@ -568,6 +568,8 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::PastedImages(id, fetched) => self.localize_images(id, fetched),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ImagesRelinked(failures) => self.images_relinked(failures),
             UserEvent::Copied(copies, failures, copying) => {
                 self.copy_finished(&copying);
                 self.copied_into_tree(copies, failures);

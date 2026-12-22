@@ -68,6 +68,7 @@ workspace-tree-move-confirm-many = { $count ->
 workspace-tree-move = Move
 workspace-tree-dont-ask = Don’t ask again
 workspace-tree-move-failed = Couldn’t move “{ $name }”: { $error }
+workspace-tree-relink-failed = Couldn’t update image paths in “{ $name }”: { $error }
 workspace-tree-drag-items = { $count ->
         [one] { $count } item
        *[other] { $count } items

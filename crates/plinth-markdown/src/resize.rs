@@ -49,10 +49,20 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
     img_tags(text).next().filter(|at| at.start == 0)
 }
 
-/// 依次返回全文 `text` 中地址为 `http(s)` 的图片：源码的字节范围和地址。
+/// [`images`] 中地址为 `http(s)` 的图片。
+pub fn remote_images(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut found = images(text);
+    found.retain(|(_, url)| {
+        let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+        scheme.starts_with("https://") || scheme.starts_with("http://")
+    });
+    found
+}
+
+/// 依次返回全文 `text` 中的图片：源码的字节范围和地址。
 ///
 /// 只含能用 [`replace_src`] 改写的写法（`![alt](src)` 和 `<img>`），代码和引用式图片不在其中。
-pub fn remote_images(text: &str) -> Vec<(Range<usize>, String)> {
+pub fn images(text: &str) -> Vec<(Range<usize>, String)> {
     let mut found = Vec::new();
     if !text.contains("![") && !text.contains('<') {
         return found;
@@ -79,10 +89,6 @@ pub fn remote_images(text: &str) -> Vec<(Range<usize>, String)> {
             _ => {}
         }
     }
-    found.retain(|(_, url)| {
-        let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-        scheme.starts_with("https://") || scheme.starts_with("http://")
-    });
     found
 }
 

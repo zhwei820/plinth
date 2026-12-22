@@ -511,3 +511,96 @@ fn middle_click_and_opening_a_selection_keep_earlier_tabs() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 建好 `a.png`、`notes/`、`sub/deep/`，以及引用图片的 `notes/n.md`、`notes/other.md`。
+fn image_notes(name: &str) -> (App, PathBuf, PathBuf) {
+    let dir = sample_folder(name);
+    for sub in ["notes/assets", "sub/deep"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("a.png"), "a").unwrap();
+    std::fs::write(dir.join("notes/assets/b #1.png"), "b").unwrap();
+    std::fs::write(dir.join("notes/n.md"), IMAGE_NOTE).unwrap();
+    std::fs::write(dir.join("notes/other.md"), "![](../a.png)\n").unwrap();
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    (app, dir, root)
+}
+
+const IMAGE_NOTE: &str = "![甲](../a.png \"题\") <img src=\"assets/b%20%231.png\" width=\"50%\">\n\n\
+    ![网](https://e.com/a.png) ![缺](missing.png) `![码](../a.png)`\n";
+
+fn image_note(a: &str, b: &str) -> String {
+    IMAGE_NOTE
+        .replacen("../a.png", a, 1)
+        .replace("assets/b%20%231.png", b)
+}
+
+#[test]
+fn moving_a_note_rewrites_its_relative_image_paths() {
+    let (mut app, dir, root) = image_notes("relink-move");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let expected = image_note("../../a.png", "../../notes/assets/b %231.png");
+
+    // 没有打开的 other.md 和打开的 n.md：都改好并写回磁盘，图片指向原处。
+    app.open_path(&root.join("notes/n.md"));
+    app.move_entries(
+        &[root.join("notes/n.md"), root.join("notes/other.md")],
+        &root.join("sub/deep"),
+    );
+    assert_eq!(read("sub/deep/n.md"), expected);
+    assert_eq!(read("sub/deep/other.md"), "![](../../a.png)\n");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), expected);
+    assert!(!doc.is_dirty());
+
+    // 有未保存修改的笔记只改文档，不替用户保存。
+    app.run(Command::Insert("改".into()));
+    app.move_entries(&[root.join("sub/deep/n.md")], &root);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_dirty());
+    let text = doc.text().rope().unwrap().to_string();
+    assert!(text.contains("](a.png \"题\")"), "{text}");
+    assert!(text.contains("src=\"notes/assets/b %231.png\""), "{text}");
+    assert_eq!(read("n.md"), expected);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn images_moved_with_the_note_keep_their_paths() {
+    let (mut app, dir, root) = image_notes("relink-together");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    // 整个目录移走：目录内的图片不改，目录外的图片加深一级。
+    app.move_entries(&[root.join("notes")], &root.join("sub"));
+    let inside = image_note("../../a.png", "assets/b%20%231.png");
+    assert_eq!(read("sub/notes/n.md"), inside);
+    // 笔记和图片目录一起选中移动，也不改。
+    app.move_entries(
+        &[root.join("sub/notes/n.md"), root.join("sub/notes/assets")],
+        &root,
+    );
+    assert_eq!(read("n.md"), image_note("a.png", "assets/b%20%231.png"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn copying_a_note_rewrites_only_the_copy() {
+    let (mut app, dir, root) = image_notes("relink-copy");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let expected = image_note("../../a.png", "../../notes/assets/b %231.png");
+    app.clipboard.copied_files = vec![root.join("notes/n.md")];
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .reveal(&root.join("sub/deep"));
+    app.focus = Focus::Tree;
+    app.run_action(crate::keymap::Action::Paste);
+    assert_eq!(read("sub/deep/n.md"), expected);
+    assert_eq!(read("notes/n.md"), IMAGE_NOTE);
+    // 按着 ⌥ 拖动复制走另一条路径。
+    app.copy_entries_into(vec![root.join("notes/n.md")], root.clone());
+    assert_eq!(read("n.md"), image_note("a.png", "notes/assets/b %231.png"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

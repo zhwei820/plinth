@@ -65,6 +65,7 @@ workspace-tree-move-confirm-many = 要将这 { $count } 项移到「{ $folder }�
 workspace-tree-move = 移动
 workspace-tree-dont-ask = 不再询问
 workspace-tree-move-failed = 无法移动「{ $name }」：{ $error }
+workspace-tree-relink-failed = 无法更新「{ $name }」中的图片路径：{ $error }
 workspace-tree-drag-items = { $count } 项
 workspace-tree-drag-copy = 复制 { $name }
 

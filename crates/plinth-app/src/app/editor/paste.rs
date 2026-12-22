@@ -452,13 +452,22 @@ impl App {
         if !files.is_empty() {
             let copy = move |copying: &plinth_editor::Copying| {
                 let copied = paste::copy_into(&files, &dir, copying);
-                copy_outcome(copied, copying, |path, error| {
+                #[cfg(not(target_arch = "wasm32"))]
+                let relink_failures = {
+                    let (Ok(done) | Err(CopyError { done, .. })) = &copied;
+                    let pairs: Vec<_> = files.iter().cloned().zip(done.iter().cloned()).collect();
+                    crate::app::workspace::relink::relink_files(&pairs, &Default::default())
+                };
+                #[cfg(target_arch = "wasm32")]
+                let relink_failures = Vec::new();
+                let (done, failure) = copy_outcome(copied, copying, |path, error| {
                     t!(
                         "editor-paste-failed",
                         name = display_name(path),
                         error = error.to_string()
                     )
-                })
+                });
+                (done, failure.or(relink_failures.into_iter().next()))
             };
             let done = |(done, failure), copying| UserEvent::Pasted(done, failure, copying);
             if let Some((done, failure)) = self.spawn_copy(copy, done) {

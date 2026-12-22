@@ -156,7 +156,7 @@ impl App {
     }
 
     /// 在文档 `id` 中应用 `changes`（按位置从后往前），光标和选区留在原来的文字上。
-    fn apply_image_changes(&mut self, id: DocumentId, changes: Vec<Change>) {
+    pub(in crate::app) fn apply_image_changes(&mut self, id: DocumentId, changes: Vec<Change>) {
         let active = self.editor.active().is_some_and(|doc| doc.id == id);
         let editing = self.preview.markdown.session.live.caret_shown_for(Some(id));
         let Some(doc) = self.editor.document_mut(id) else {

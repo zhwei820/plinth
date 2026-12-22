@@ -216,6 +216,9 @@ pub enum UserEvent {
     /// 粘贴到文档中的网络图片已在后台下载完成。
     #[cfg(not(target_arch = "wasm32"))]
     PastedImages(DocumentId, Vec<editor::remote_images::Fetched>),
+    /// 笔记移动后在后台改写图片路径，其中一部分失败：各篇的说明。
+    #[cfg(not(target_arch = "wasm32"))]
+    ImagesRelinked(Vec<String>),
     /// 拖进文件树的文件和目录已在后台复制完成：各个副本的路径、复制失败的说明，以及这次复制。
     Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。

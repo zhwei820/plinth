@@ -861,9 +861,15 @@ impl App {
         };
         let copy = move |copying: &plinth_editor::Copying| {
             let (mut copies, mut failures) = (Vec::new(), Vec::new());
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut copied = Vec::new();
             for from in &paths {
                 match plinth_editor::copy_entry(&root, from, &dir, copying) {
-                    Ok(copy) => copies.push(copy),
+                    Ok(copy) => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        copied.push((from.clone(), copy.clone()));
+                        copies.push(copy);
+                    }
                     // 取消之后其余各项不再复制，也不算失败。
                     Err(_) if copying.is_cancelled() => break,
                     Err(e) => failures.push(t!(
@@ -873,6 +879,8 @@ impl App {
                     )),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            failures.extend(relink::relink_files(&copied, &Default::default()));
             (copies, failures)
         };
         let done = |(copies, failures), copying| UserEvent::Copied(copies, failures, copying);
@@ -982,6 +990,8 @@ impl App {
     /// 的结果。
     fn entries_moved(&mut self, paths: &[PathBuf], results: Vec<std::io::Result<PathBuf>>) {
         let mut moved = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut relink = Vec::new();
         for (from, result) in paths.iter().zip(results) {
             match result {
                 Ok(target) => {
@@ -1001,6 +1011,10 @@ impl App {
                         let request = crate::plinth::Request::Moved(from.clone(), target.clone());
                         self.link.shared.request(request);
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if target != *from {
+                        relink.push((from.clone(), target.clone()));
+                    }
                     moved.push(target);
                 }
                 Err(e) => {
@@ -1017,6 +1031,10 @@ impl App {
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if !relink.is_empty() {
+            self.relink_moved_images(relink);
+        }
         if !moved.is_empty()
             && let Some(ws) = &mut self.editor.workspace
         {
