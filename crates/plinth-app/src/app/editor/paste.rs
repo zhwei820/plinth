@@ -29,7 +29,13 @@ impl App {
                     self.edit_field(|field| field.insert(&content));
                 }
             }
-            Focus::Editor => self.paste_into_editor(),
+            Focus::Editor => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let before = self.remote_image_counts();
+                self.paste_into_editor();
+                #[cfg(not(target_arch = "wasm32"))]
+                self.fetch_pasted_images(&before);
+            }
             Focus::Tree => self.paste_into_tree(),
             Focus::Terminal => self.terminal_paste(),
             _ => {}
@@ -387,16 +393,16 @@ impl App {
     /// 返回当前文档的图片目录（优先工作区 `.plinth/config.json`，其次全局 `markdown.imageFolder`）；
     /// 文档尚未保存时为 `None`。
     pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
-        let doc = self.editor.active()?.path.as_deref()?;
+        Some(self.image_folder_of(self.editor.active()?.path.as_deref()?))
+    }
+
+    /// 返回文档 `doc` 的图片目录，规则同 [`Self::markdown_image_folder`]。
+    pub(super) fn image_folder_of(&self, doc: &Path) -> PathBuf {
         if let Some(folder) = self.panels.project_image_folder.as_deref() {
-            return Some(paste::workspace_image_folder(
-                self.editor.root(),
-                doc,
-                folder,
-            ));
+            return paste::workspace_image_folder(self.editor.root(), doc, folder);
         }
         let setting = self.config.markdown_image_folder.as_deref();
-        Some(paste::image_folder(doc, setting))
+        paste::image_folder(doc, setting)
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
@@ -499,7 +505,7 @@ impl App {
 }
 
 /// 返回当前本地时间，格式为 `20261119-153012`，用于图片名中的 `${date}`。
-fn local_stamp() -> String {
+pub(super) fn local_stamp() -> String {
     let (y, mo, d, h, mi, sec) = crate::system::local_time();
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{sec:02}")
 }

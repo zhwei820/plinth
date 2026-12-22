@@ -1116,7 +1116,7 @@ pub(crate) fn write_note(
 }
 
 /// 按文件头判断图片格式；不是认得的图片时为 `None`。
-fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+pub(in crate::app) fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     let head = &bytes[..bytes.len().min(256)];
     if head.starts_with(b"\x89PNG") {
         Some("png")

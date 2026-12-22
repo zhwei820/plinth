@@ -566,6 +566,8 @@ impl App {
                 self.copy_finished(&copying);
                 self.pasted_into_tree(done, failure);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PastedImages(id, fetched) => self.localize_images(id, fetched),
             UserEvent::Copied(copies, failures, copying) => {
                 self.copy_finished(&copying);
                 self.copied_into_tree(copies, failures);

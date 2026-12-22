@@ -966,7 +966,7 @@ const CACHE_MAX: u64 = 200 * 1024 * 1024;
 /// 文件，下载完成后再改名，中途失败不会留下不完整的文件。每次启动后首次下载前清理一次缓存
 /// （[`clean_cache`]）。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
+pub(in crate::app) fn download(url: &str, path: &Path) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (url, path);

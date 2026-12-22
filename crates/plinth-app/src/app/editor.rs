@@ -16,6 +16,8 @@ pub(super) mod folding;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(crate) mod places;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod remote_images;
 pub(super) mod scrollbar;
 pub(super) mod sticky;
 pub(super) mod symbols;

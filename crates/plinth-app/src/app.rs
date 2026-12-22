@@ -213,6 +213,9 @@ pub enum UserEvent {
     /// 粘贴到文件树中的文件已在后台复制完成：复制好的新路径、失败的原因（没有失败时为 `None`），
     /// 以及这次复制。
     Pasted(Vec<PathBuf>, Option<String>, Arc<plinth_editor::Copying>),
+    /// 粘贴到文档中的网络图片已在后台下载完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    PastedImages(DocumentId, Vec<editor::remote_images::Fetched>),
     /// 拖进文件树的文件和目录已在后台复制完成：各个副本的路径、复制失败的说明，以及这次复制。
     Copied(Vec<PathBuf>, Vec<String>, Arc<plinth_editor::Copying>),
     /// 窗口已关闭时点击了程序坞中的图标（macOS）：重新显示窗口。

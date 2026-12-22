@@ -353,3 +353,53 @@ fn sidebar_splitter_drags_both_ways_while_image_lightbox_is_open() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 粘贴的网络图片存到图片目录，网址改为相对路径，一步撤销恢复网址；下载不到的保留网址。
+#[test]
+fn pasted_remote_images_are_saved_locally() {
+    use super::writing::{marked, source_doc};
+    use crate::app::preview::markdown::image_path;
+
+    let host = format!("https://example.invalid/{}", std::process::id());
+    let (good, bad) = (format!("{host}/good"), format!("{host}/bad.png"));
+    let cached = image_path(None, &good, true).unwrap();
+    std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    std::fs::write(&cached, b"GIF89a").unwrap();
+
+    let old = format!("![旧]({good}2)\n\n");
+    let (mut app, dir) = source_doc("md-paste-remote", &old);
+    app.config.markdown_image_folder = Some("assets".into());
+    let end = old.chars().count();
+    app.select(end, end);
+    let pasted = format!("![甲]({good}) ![乙]({bad}) <img src=\"{good}\" width=\"9\"> 尾");
+    app.clipboard.copied = Some(pasted.clone());
+    app.paste();
+    assert_eq!(
+        marked(&app),
+        format!(
+            "{old}![甲](assets/image.gif) ![乙]({bad}) <img src=\"assets/image.gif\" width=\"9\"> 尾|"
+        )
+    );
+    assert_eq!(
+        std::fs::read(dir.join("assets/image.gif")).unwrap(),
+        b"GIF89a"
+    );
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(marked(&app), format!("{old}{pasted}|"));
+
+    // 关闭网络图片时不下载。
+    app.config.markdown_remote_images = Some(false);
+    app.paste();
+    assert!(!dir.join("assets/image-1.gif").exists());
+
+    // 下载期间图片已从文档中删除：不留下文件。
+    let id = app.editor.active().unwrap().id;
+    app.localize_images(
+        id,
+        vec![(format!("{host}/gone"), Some((b"GIF89a".to_vec(), "gif")))],
+    );
+    assert!(!dir.join("assets/image-1.gif").exists());
+
+    let _ = std::fs::remove_file(&cached);
+    let _ = std::fs::remove_dir_all(&dir);
+}

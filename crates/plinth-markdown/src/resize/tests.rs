@@ -137,3 +137,26 @@ fn delete_range_handles_inline_standalone_and_html_blocks() {
         "<p align=\"center\">\n  <img src=\"b.png\">\n</p>\n"
     );
 }
+
+#[test]
+fn remote_images_skip_code_local_and_reference_images() {
+    let text = "![a](https://e.com/a.png \"t\") [![b](<http://e.com/b.png>)](https://e.com)\n\n\
+        `![c](https://e.com/c.png)` ![d](d.png) ![e][ref]\n\n\
+        ```\n![f](https://e.com/f.png)\n```\n\n\
+        <p>\n<img width=\"9\" src=\"https://e.com/g.png?x=1&amp;y=2\">\n</p>\n\n\
+        行内 <img src='https://e.com/h.png'/> 图\n\n[ref]: https://e.com/e.png\n";
+    let found = remote_images(text);
+    let urls: Vec<_> = found.iter().map(|(_, url)| url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://e.com/a.png",
+            "http://e.com/b.png",
+            "https://e.com/g.png?x=1&y=2",
+            "https://e.com/h.png",
+        ]
+    );
+    for (range, _) in found {
+        assert!(replace_src(&text[range], "x.png").is_some());
+    }
+}

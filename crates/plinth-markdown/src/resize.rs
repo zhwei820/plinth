@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 
 use crate::convert::html_attr;
 
@@ -47,6 +47,43 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
         return None;
     }
     img_tags(text).next().filter(|at| at.start == 0)
+}
+
+/// 依次返回全文 `text` 中地址为 `http(s)` 的图片：源码的字节范围和地址。
+///
+/// 只含能用 [`replace_src`] 改写的写法（`![alt](src)` 和 `<img>`），代码和引用式图片不在其中。
+pub fn remote_images(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut found = Vec::new();
+    if !text.contains("![") && !text.contains('<') {
+        return found;
+    }
+    for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Image {
+                link_type: LinkType::Inline,
+                dest_url,
+                ..
+            }) => found.push((at, dest_url.into_string())),
+            Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                for tag in img_tags(&text[at.clone()]) {
+                    let tag = at.start + tag.start..at.start + tag.end;
+                    let src = attributes(&text[tag.start + 4..tag.end - 1])
+                        .into_iter()
+                        .find(|attr| attr.name.eq_ignore_ascii_case("src"))
+                        .and_then(|attr| attr.value);
+                    if let Some(src) = src {
+                        found.push((tag, crate::html::decode_entities(&src)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found.retain(|(_, url)| {
+        let scheme = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+        scheme.starts_with("https://") || scheme.starts_with("http://")
+    });
+    found
 }
 
 /// 替换 `text` 开头图片的地址为 `new_src`，保留原有的替代文字（含 `|W` 尺寸后缀）、
