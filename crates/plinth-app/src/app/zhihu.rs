@@ -6,7 +6,8 @@
 //! 链接。操作改变页面时按同一个文档 id 重排，预览按 id 记住的滚动位置保留，不会跳动。
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use plinth_editor::Reading;
 use plinth_i18n::t;
@@ -63,6 +64,19 @@ enum Done {
         liked: bool,
         result: Result<(), String>,
     },
+    /// 收藏整个专栏 `column` 的进度。
+    SavingAll {
+        column: String,
+        done: usize,
+        total: usize,
+    },
+    /// 收藏整个专栏结束（存完、停止或中途失败）。
+    SavedAll {
+        column: String,
+        root: PathBuf,
+        folder: PathBuf,
+        outcome: ColumnSaved,
+    },
     /// 取视频文件地址：成功时在浏览器中打开文件，失败时打开原链接 `link`。
     Video {
         link: String,
@@ -92,6 +106,40 @@ struct Prefetch {
     wanted: bool,
 }
 
+/// 正在后台收藏的专栏。
+#[derive(Default)]
+struct ColumnSaving {
+    done: usize,
+    total: usize,
+    stop: Arc<AtomicBool>,
+}
+
+impl ColumnSaving {
+    fn view(&self) -> page::Saving {
+        if self.stop.load(Ordering::Relaxed) {
+            page::Saving::Stopping
+        } else {
+            page::Saving::Running {
+                done: self.done,
+                total: self.total,
+            }
+        }
+    }
+}
+
+/// 收藏整个专栏的结果。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ColumnSaved {
+    saved: usize,
+    /// 以前收藏过、这次没动的。
+    kept: usize,
+    /// 专栏标称的篇数中知乎没有给出正文的；没有走完全部时为 0。
+    missing: usize,
+    stopped: bool,
+    /// 中途失败的原因；之前存下的仍在。
+    error: Option<String>,
+}
+
 /// 知乎阅读在一个窗口中的状态。
 pub(crate) struct Zhihu {
     tabs: HashMap<DocumentId, Tab>,
@@ -99,6 +147,8 @@ pub(crate) struct Zhihu {
     prefetched: (mpsc::Sender<Prefetched>, mpsc::Receiver<Prefetched>),
     saved: (mpsc::Sender<Saved>, mpsc::Receiver<Saved>),
     done: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
+    /// 正在收藏的专栏，键为专栏 id；关掉标签后继续收藏。
+    saving: HashMap<String, ColumnSaving>,
     /// 最近关掉的、取回过内容的推荐页；留空回车再打开知乎时原样恢复。
     closed: Option<Closed>,
     /// 首页推荐中出现过的条目，之后的推荐不再显示。
@@ -229,6 +279,7 @@ impl Default for Zhihu {
             prefetched: mpsc::channel(),
             saved: mpsc::channel(),
             done: mpsc::channel(),
+            saving: HashMap::new(),
             closed: None,
             seen: Seen::new(zhihu_file("seen.txt")),
             touched: false,
@@ -518,6 +569,27 @@ impl App {
                 }
             }
             Done::Liked { .. } => {}
+            Done::SavingAll {
+                column,
+                done,
+                total,
+            } => {
+                if let Some(saving) = self.zhihu.saving.get_mut(&column) {
+                    saving.done = done;
+                    saving.total = total;
+                }
+                self.rerender_column(&column);
+            }
+            Done::SavedAll {
+                column,
+                root,
+                folder,
+                outcome,
+            } => {
+                self.zhihu.saving.remove(&column);
+                self.rerender_column(&column);
+                self.column_saved(&root, &folder, outcome);
+            }
             Done::Video { link, result } => {
                 let url = match result {
                     Ok(url) => url,
@@ -566,7 +638,10 @@ impl App {
             items.retain(|item| !seen.contains(item));
             seen.record(items.iter().map(|item| page::key(item.kind, &item.id)));
         }
-        tab.view = page::View::default();
+        tab.view = page::View {
+            saving: column_saving(&self.zhihu.saving, &tab.target),
+            ..Default::default()
+        };
         tab.prefetch = None;
         let text = match &result {
             Ok(page) => page::render(page, &tab.view),
@@ -617,9 +692,10 @@ impl App {
 
     /// 按当前状态重排标签 `doc`。
     fn rerender_zhihu(&mut self, doc: DocumentId) {
-        let Some(tab) = self.zhihu.tabs.get(&doc) else {
+        let Some(tab) = self.zhihu.tabs.get_mut(&doc) else {
             return;
         };
+        tab.view.saving = column_saving(&self.zhihu.saving, &tab.target);
         let Some(page) = &tab.page else {
             return;
         };
@@ -991,6 +1067,20 @@ impl App {
                     self.save_zhihu(item, folder);
                 }
             }
+            "save-all" => {
+                let folder = tab.page.as_ref().map(page::save_folder);
+                if let (Target::Column(column), Some(folder)) = (target, folder) {
+                    self.save_zhihu_column(column, folder);
+                }
+            }
+            "stop-saving" => {
+                if let Target::Column(column) = target
+                    && let Some(saving) = self.zhihu.saving.get(&column)
+                {
+                    saving.stop.store(true, Ordering::Relaxed);
+                    self.rerender_column(&column);
+                }
+            }
             _ => {}
         }
         self.relayout();
@@ -1035,19 +1125,139 @@ impl App {
             self.notify(NoticeKind::Warning, t!("zhihu-save-no-workspace"));
             return;
         };
-        let (year, month, day, ..) = crate::system::local_time();
-        let saved = format!("{year:04}-{month:02}-{day:02}");
+        let saved = today();
         let sender = self.zhihu.saved.0.clone();
         self.flash(t!("zhihu-saving"));
         self.spawn_blocking_then(UserEvent::Zhihu, move || {
             let _ = sender.send(write_note(
-                &sub.map_or_else(|| root.join(FOLDER), |sub| root.join(FOLDER).join(sub)),
+                &note_folder(&root, sub.as_deref()),
                 &item,
                 &saved,
                 &api::download,
             ));
         });
     }
+
+    /// 在后台把专栏 `column` 的全部文章收藏到工作区，位置同 [`App::save_zhihu`]。
+    fn save_zhihu_column(&mut self, column: String, sub: Option<String>) {
+        if self.zhihu.saving.contains_key(&column) {
+            return;
+        }
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            self.notify(NoticeKind::Warning, t!("zhihu-save-no-workspace"));
+            return;
+        };
+        let saving = ColumnSaving::default();
+        let stop = saving.stop.clone();
+        self.zhihu.saving.insert(column.clone(), saving);
+        self.rerender_column(&column);
+        let folder = note_folder(&root, sub.as_deref());
+        let saved = today();
+        let sender = self.zhihu.done.0.clone();
+        let proxy = self.link.proxy.clone();
+        self.spawn_blocking_then(UserEvent::Zhihu, move || {
+            let outcome = match api::read_cookie() {
+                Ok(cookie) => save_column(
+                    &folder,
+                    &column,
+                    &saved,
+                    &|url| api::fetch_column_batch(url, &cookie),
+                    &api::download,
+                    &mut |done, total| {
+                        let _ = sender.send(Done::SavingAll {
+                            column: column.clone(),
+                            done,
+                            total,
+                        });
+                        if let Some(proxy) = &proxy {
+                            let _ = proxy.send_event(UserEvent::Zhihu);
+                        }
+                        !stop.load(Ordering::Relaxed)
+                    },
+                ),
+                Err(error) => ColumnSaved {
+                    error: Some(error),
+                    ..Default::default()
+                },
+            };
+            let _ = sender.send(Done::SavedAll {
+                column,
+                root,
+                folder,
+                outcome,
+            });
+        });
+    }
+
+    /// 重排显示专栏 `column` 的标签，更新收藏进度。
+    fn rerender_column(&mut self, column: &str) {
+        let docs: Vec<_> = (self.zhihu.tabs.iter())
+            .filter(|(_, tab)| matches!(&tab.target, Target::Column(id) if id == column))
+            .map(|(doc, _)| *doc)
+            .collect();
+        for doc in docs {
+            self.rerender_zhihu(doc);
+        }
+    }
+
+    /// 收藏整个专栏结束：说明结果，刷新文件树并同步 Git。
+    fn column_saved(&mut self, root: &Path, folder: &Path, outcome: ColumnSaved) {
+        let count = outcome.saved.to_string();
+        let mut message = if outcome.stopped {
+            t!("zhihu-save-all-stopped", count = count)
+        } else {
+            let path = plinth_editor::display_path(folder, Some(root));
+            t!("zhihu-saved-all", count = count, path = path)
+        };
+        if outcome.kept > 0 {
+            message.push_str(&t!(
+                "zhihu-saved-all-kept",
+                count = outcome.kept.to_string()
+            ));
+        }
+        if outcome.missing > 0 {
+            message.push_str(&t!(
+                "zhihu-saved-all-missing",
+                count = outcome.missing.to_string()
+            ));
+        }
+        match outcome.error {
+            Some(error) => self.notify(
+                NoticeKind::Error,
+                t!(
+                    "zhihu-save-all-failed",
+                    count = outcome.saved.to_string(),
+                    error = error
+                ),
+            ),
+            None => self.notify(NoticeKind::Done, message),
+        }
+        // 收藏期间可能换了工作区。
+        if outcome.saved > 0 && self.editor.root() == Some(root) {
+            if let Some(ws) = self.editor.workspace.as_mut() {
+                ws.refresh();
+            }
+            self.auto_sync_git(root.to_path_buf());
+        }
+    }
+}
+
+fn column_saving(saving: &HashMap<String, ColumnSaving>, target: &Target) -> Option<page::Saving> {
+    match target {
+        Target::Column(id) => saving.get(id).map(ColumnSaving::view),
+        _ => None,
+    }
+}
+
+fn today() -> String {
+    let (year, month, day, ..) = crate::system::local_time();
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// 工作区 `root` 中收藏的目录：`知乎/`，有 `sub` 时为 `知乎/<sub>/`。
+fn note_folder(root: &Path, sub: Option<&str>) -> PathBuf {
+    let folder = root.join(FOLDER);
+    sub.map_or_else(|| folder.clone(), |sub| folder.join(sub))
 }
 
 /// 知乎标签缓存的位置，和 Cookie 放在一起；测试中不读写用户目录。
@@ -1080,23 +1290,133 @@ fn closed_from(saved: CachedTab) -> Closed {
     }
 }
 
+/// 把专栏 `column` 的文章逐篇存到 `folder`；`fetch` 取回一批列表。
+///
+/// 已经收藏过的不动：中断后再来一次就接着存，也不会盖掉用户改过的笔记。`progress` 在每篇之前以
+/// （已处理, 总数）调用，返回 `false` 时停止。
+fn save_column(
+    folder: &Path,
+    column: &str,
+    saved: &str,
+    fetch: &dyn Fn(&str) -> Result<serde_json::Value, String>,
+    download: &Download<'_>,
+    progress: &mut dyn FnMut(usize, usize) -> bool,
+) -> ColumnSaved {
+    let mut outcome = ColumnSaved::default();
+    let mut total = 0;
+    let mut visited = HashSet::new();
+    let mut next = Some(api::column_start(column));
+    while let Some(url) = next.filter(|url| visited.insert(url.clone())) {
+        let batch = match fetch(&url) {
+            Ok(data) => api::column_batch(&data),
+            Err(error) => {
+                outcome.error = Some(error);
+                return outcome;
+            }
+        };
+        total = total.max(batch.total);
+        for item in batch.items.iter().filter(|item| item.content.is_some()) {
+            let done = outcome.saved + outcome.kept;
+            if !progress(done, total.max(done + 1)) {
+                outcome.stopped = true;
+                return outcome;
+            }
+            let Some(stem) = unsaved_stem(folder, item) else {
+                outcome.kept += 1;
+                continue;
+            };
+            match write_note_as(folder, &stem, item, saved, download) {
+                Ok(_) => outcome.saved += 1,
+                Err(error) => {
+                    outcome.error = Some(error);
+                    return outcome;
+                }
+            }
+        }
+        next = batch.next;
+    }
+    outcome.missing = total.saturating_sub(outcome.saved + outcome.kept);
+    outcome
+}
+
+/// `item` 在 `folder` 中可用的文件名（不含扩展名），已经收藏过时为 `None`。
+/// 名字被另一篇同名的占着时在后面加编号。
+fn unsaved_stem(folder: &Path, item: &api::Item) -> Option<String> {
+    let stem = page::file_stem(item);
+    let numbered = format!("{stem} - {}", item.id);
+    let source = format!("source: {}", item.url());
+    for stem in [stem, numbered] {
+        match plinth_backend::fs::read_to_string(folder.join(format!("{stem}.md"))) {
+            Ok(text) if text.lines().any(|line| line == source) => return None,
+            Err(e) if plinth_backend::fs::is_absent(&e) => return Some(stem),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 取回一张图片。
+type Download<'a> = dyn Fn(&str) -> Result<Vec<u8>, String> + Sync + 'a;
+
+/// 一篇笔记的图片同时下载几张。
+const DOWNLOADS: usize = 8;
+
+/// 同时下载 `urls`，结果与其一一对应；下载不到的为 `None`。
+fn download_all(urls: &[&str], download: &Download<'_>) -> Vec<Option<Vec<u8>>> {
+    let next = AtomicUsize::new(0);
+    let mut fetched = vec![None; urls.len()];
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..DOWNLOADS.min(urls.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut got = Vec::new();
+                    while let Some((n, url)) = {
+                        let n = next.fetch_add(1, Ordering::Relaxed);
+                        urls.get(n).map(|url| (n, *url))
+                    } {
+                        got.push((n, download(url).ok()));
+                    }
+                    got
+                })
+            })
+            .collect();
+        for (n, bytes) in workers.into_iter().filter_map(|w| w.join().ok()).flatten() {
+            fetched[n] = bytes;
+        }
+    });
+    fetched
+}
+
 /// 把 `item` 写到 `folder/<标题 - 作者>.md`，能下载的图片存到 `folder/assets/<编号>/`
 /// 并改为相对路径；下载不到的图片保留网址。已收藏过时覆盖。
 pub(crate) fn write_note(
     folder: &Path,
     item: &api::Item,
     saved: &str,
-    download: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+    download: &Download<'_>,
+) -> Saved {
+    write_note_as(folder, &page::file_stem(item), item, saved, download)
+}
+
+/// 同 [`write_note`]，文件名（不含扩展名）为 `stem`。
+fn write_note_as(
+    folder: &Path,
+    stem: &str,
+    item: &api::Item,
+    saved: &str,
+    download: &Download<'_>,
 ) -> Saved {
     let failed = |e: std::io::Error| t!("zhihu-save-failed", error = e.to_string());
     let mut text = page::note(item, saved);
     let assets = format!("assets/{}-{}", item.kind.name(), item.id);
     let mut replaced = Vec::new();
-    for (n, range) in page::image_urls(&text).into_iter().enumerate() {
+    let images = page::image_urls(&text);
+    let urls: Vec<&str> = images.iter().map(|range| &text[range.clone()]).collect();
+    let fetched = download_all(&urls, download);
+    for (n, (range, bytes)) in images.into_iter().zip(fetched).enumerate() {
         // 下载不到或拿回的不是图片（如被拦下时返回的 HTML 页面）都保留网址。
-        let Some((bytes, ext)) = download(&text[range.clone()])
-            .ok()
-            .and_then(|bytes| image_extension(&bytes).map(|ext| (bytes, ext)))
+        let Some((bytes, ext)) =
+            bytes.and_then(|bytes| image_extension(&bytes).map(|ext| (bytes, ext)))
         else {
             continue;
         };
@@ -1110,7 +1430,7 @@ pub(crate) fn write_note(
         text.replace_range(range, &local);
     }
     plinth_backend::fs::create_dir_all(folder).map_err(failed)?;
-    let path = folder.join(format!("{}.md", page::file_stem(item)));
+    let path = folder.join(format!("{stem}.md"));
     plinth_backend::fs::write(&path, text).map_err(failed)?;
     Ok(path)
 }

@@ -11,7 +11,7 @@ use super::api::{Comment, Comments, Item, Kind, Page, Target};
 /// 页面内操作链接的前缀，后接操作：`next`、`reload`；对一篇内容（`<key>` 见 [`key`]）的
 /// `save/<key>`、`expand/<key>`、`fold/<key>`、`vote/<key>/<投票>`、`comments/<key>`（展开、收起
 /// 评论）、`more-comments/<key>`、`comment/<key>`、`comment/<key>/<评论 id>`（写评论、回复）、
-/// `replies/<key>/<评论 id>`（取回楼中楼，第一页或下一页）。
+/// `replies/<key>/<评论 id>`（取回楼中楼，第一页或下一页）；对专栏的 `save-all`、`stop-saving`。
 pub(crate) const SCHEME: &str = "plinth-zhihu:";
 
 /// 页面上随操作变化的部分：展开了全文、打开了评论的条目（键见 [`key`]）。
@@ -19,6 +19,17 @@ pub(crate) const SCHEME: &str = "plinth-zhihu:";
 pub(crate) struct View {
     pub expanded: HashSet<String>,
     pub comments: HashMap<String, CommentsView>,
+    /// 正在收藏整个专栏。
+    pub saving: Option<Saving>,
+}
+
+/// 收藏整个专栏的进度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Saving {
+    /// 第一批还没取回时 `total` 为 0。
+    Running { done: usize, total: usize },
+    /// 点了停止，等手头这一篇存完。
+    Stopping,
 }
 
 /// 一篇内容下打开的评论。
@@ -73,6 +84,9 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
                 "# {}\n\n",
                 inline(&t!("zhihu-column-title", title = title.as_str()))
             ));
+            if !items.is_empty() {
+                out.push_str(&save_all_line(view.saving));
+            }
             push_list(&mut out, items, view);
         }
         Page::Question {
@@ -137,6 +151,25 @@ pub(crate) fn render(page: &Page, view: &View) -> String {
         ));
     }
     out
+}
+
+/// 专栏标题下的一行：「收藏全部」，或收藏的进度和「停止」。
+fn save_all_line(saving: Option<Saving>) -> String {
+    let line = match saving {
+        None => format!("[{}]({SCHEME}save-all)", t!("zhihu-save-all")),
+        Some(Saving::Running { total: 0, .. }) => t!("zhihu-saving").to_owned(),
+        Some(Saving::Running { done, total }) => format!(
+            "{} · [{}]({SCHEME}stop-saving)",
+            t!(
+                "zhihu-saving-all",
+                done = done.to_string(),
+                total = total.to_string()
+            ),
+            t!("zhihu-save-stop")
+        ),
+        Some(Saving::Stopping) => t!("zhihu-save-stopping").to_owned(),
+    };
+    format!("<small>{line}</small>\n\n")
 }
 
 /// 一篇内容的键：`<kind>/<id>`，用在操作链接和 [`View`] 中。

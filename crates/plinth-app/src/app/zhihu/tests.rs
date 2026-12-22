@@ -795,3 +795,147 @@ fn columns_list_their_articles_and_page_on_over_https() {
     let page = api::column_page("..".into(), &data);
     assert_eq!(page::save_folder(&page), None);
 }
+
+#[test]
+fn whole_columns_are_saved_and_resumed() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-column-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let article = |id: u32, title: &str| {
+        json!({"type": "article", "id": id, "title": title, "content": "<p>正文</p>",
+               "author": {"name": "蛙"}})
+    };
+    // 标称 5 篇，知乎只给出 4 篇，其中两篇同名。
+    let fetch = |url: &str| {
+        Ok(if url.ends_with("offset=0") {
+            json!({"paging": {"is_end": false, "totals": 5,
+                              "next": "http://www.zhihu.com/api/v4/columns/w/items?limit=20&offset=20"},
+                   "data": [article(1, "甲"), article(2, "乙")]})
+        } else {
+            assert!(url.starts_with("https://"), "{url}");
+            json!({"paging": {"is_end": true, "totals": 5}, "data": [article(3, "甲"), article(4, "丙")]})
+        })
+    };
+    let offline = |_: &str| Err("offline".to_owned());
+    let save = |progress: &mut dyn FnMut(usize, usize) -> bool| {
+        super::save_column(&dir, "w", "2026-12-22", &fetch, &offline, progress)
+    };
+
+    let stopped = save(&mut |done, total| {
+        assert_eq!(total, 5);
+        done < 1
+    });
+    assert!(stopped.stopped);
+    assert_eq!((stopped.saved, stopped.missing), (1, 0));
+
+    // 接着存：已有的不动，用户改过的也不会被盖掉。
+    let first = dir.join("甲 - 蛙.md");
+    let edited = std::fs::read_to_string(&first).unwrap() + "我的批注";
+    std::fs::write(&first, &edited).unwrap();
+    let rest = save(&mut |_, _| true);
+    assert_eq!((rest.saved, rest.kept, rest.missing), (3, 1, 1));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), edited);
+    let same_title = std::fs::read_to_string(dir.join("甲 - 蛙 - 3.md")).unwrap();
+    assert!(same_title.contains("source: https://zhuanlan.zhihu.com/p/3\n"));
+
+    let again = save(&mut |_, _| true);
+    assert_eq!((again.saved, again.kept), (0, 4));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn column_requests_are_retried_with_growing_waits() {
+    let mut waits = Vec::new();
+    let mut left = 2;
+    let result = api::retry(
+        || {
+            left -= 1;
+            if left >= 0 { Err("403".into()) } else { Ok(7) }
+        },
+        |wait| waits.push(wait.as_secs()),
+    );
+    assert_eq!(result, Ok(7));
+    assert_eq!(waits, [2, 4]);
+    assert_eq!(
+        api::retry(|| Err::<(), _>("403".into()), |_| {}),
+        Err("403".to_owned())
+    );
+}
+
+#[test]
+fn columns_offer_save_all_and_show_its_progress() {
+    let data =
+        json!({"data": [{"type": "article", "id": 1, "title": "甲", "content": "<p>正文</p>"}]});
+    let page = api::column_page("地球演义".into(), &data);
+    let render = |saving| {
+        page::render(
+            &page,
+            &page::View {
+                saving,
+                ..Default::default()
+            },
+        )
+    };
+    assert!(render(None).contains("(plinth-zhihu:save-all)"));
+    let running = render(Some(page::Saving::Running {
+        done: 3,
+        total: 190,
+    }));
+    assert!(running.contains("3 / 190"), "{running}");
+    assert!(running.contains("(plinth-zhihu:stop-saving)"), "{running}");
+    assert!(!render(Some(page::Saving::Stopping)).contains("stop-saving"));
+}
+
+#[test]
+fn finished_column_saves_clear_the_progress() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    let index = app
+        .editor
+        .open_reading("专栏", plinth_editor::Reading::Loading);
+    let id = app.editor.documents[index].id;
+    let data =
+        json!({"data": [{"type": "article", "id": 1, "title": "甲", "content": "<p>正文</p>"}]});
+    app.zhihu.tabs.insert(
+        id,
+        super::Tab {
+            target: Target::Column("w".into()),
+            page: Some(api::column_page("地球演义".into(), &data)),
+            at: None,
+            view: page::View::default(),
+            prefetch: None,
+        },
+    );
+    app.zhihu
+        .saving
+        .insert("w".into(), super::ColumnSaving::default());
+    let sender = app.zhihu.done.0.clone();
+    sender
+        .send(super::Done::SavingAll {
+            column: "w".into(),
+            done: 3,
+            total: 190,
+        })
+        .unwrap();
+    app.poll_zhihu();
+    assert_eq!(
+        app.zhihu.tabs[&id].view.saving,
+        Some(page::Saving::Running {
+            done: 3,
+            total: 190
+        })
+    );
+    app.zhihu_op(id, "stop-saving");
+    assert_eq!(
+        app.zhihu.tabs[&id].view.saving,
+        Some(page::Saving::Stopping)
+    );
+    sender
+        .send(super::Done::SavedAll {
+            column: "w".into(),
+            root: "/nowhere".into(),
+            folder: "/nowhere/知乎".into(),
+            outcome: super::ColumnSaved::default(),
+        })
+        .unwrap();
+    app.poll_zhihu();
+    assert_eq!(app.zhihu.tabs[&id].view.saving, None);
+}

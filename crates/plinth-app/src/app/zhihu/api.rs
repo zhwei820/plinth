@@ -6,6 +6,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 
 use plinth_i18n::t;
 use serde_json::Value;
@@ -575,16 +576,54 @@ pub(crate) fn fetch(
     }
 }
 
-/// 专栏文章列表接口的应答。翻页地址给的是 `http://`，换成 `https://`：Cookie 只发 HTTPS。
+/// 专栏文章列表接口的应答。
 pub(crate) fn column_page(title: String, data: &Value) -> Page {
-    Page::Column {
-        title,
+    let ColumnBatch { items, next, .. } = column_batch(data);
+    Page::Column { title, items, next }
+}
+
+/// 专栏文章列表的一批。
+pub(crate) struct ColumnBatch {
+    pub items: Vec<Item>,
+    pub next: Option<String>,
+    /// 专栏的总篇数；含知乎不给出的（已删除、被隐藏等），可能多于实际列出的。
+    pub total: usize,
+}
+
+/// 翻页地址给的是 `http://`，换成 `https://`：Cookie 只发 HTTPS。
+pub(crate) fn column_batch(data: &Value) -> ColumnBatch {
+    ColumnBatch {
         items: list(data).filter_map(Item::from_json).collect(),
         next: next_page(data).map(|n| match n.strip_prefix("http://") {
             Some(rest) => format!("https://{rest}"),
             None => n,
         }),
+        total: usize::try_from(number(&data["paging"]["totals"])).unwrap_or(0),
     }
+}
+
+/// 收藏整个专栏时第一批的地址；接口每批最多给 20 篇。
+pub(crate) fn column_start(id: &str) -> String {
+    format!("{WWW}/api/v4/columns/{id}/items?limit=20&offset=0")
+}
+
+/// 取回专栏文章列表的一批，失败时重试。
+pub(crate) fn fetch_column_batch(url: &str, cookie: &str) -> Result<Value, String> {
+    retry(|| get_json(url, cookie), std::thread::sleep)
+}
+
+/// 执行 `work`，失败时隔 2、4、8 秒重试：连续翻页时知乎会偶发 403（10003），稍后同一请求即成功。
+pub(crate) fn retry<T>(
+    mut work: impl FnMut() -> Result<T, String>,
+    mut wait: impl FnMut(Duration),
+) -> Result<T, String> {
+    for seconds in [2, 4, 8] {
+        if let Ok(value) = work() {
+            return Ok(value);
+        }
+        wait(Duration::from_secs(seconds));
+    }
+    work()
 }
 
 /// 首页推荐接口的应答。广告等不是回答、文章的条目没有可识别的 `target.type`，被滤掉。
