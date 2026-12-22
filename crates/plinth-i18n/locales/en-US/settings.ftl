@@ -451,6 +451,7 @@ export-preset-compact = Compact Reading
 export-done = Exported “{ $name }”
 export-failed = Export failed: { $error }
 export-copied-rich = Copied formatted rich text
+export-copied-rich-skipped = Copied formatted rich text; { $count } local image(s) couldn’t be embedded (missing, unsupported format, or over 50 MB in total)
 export-pandoc-missing = Pandoc executable “{ $path }” not found. Install Pandoc or set the path in Settings → Import & Export.
 export-pandoc-failed = Pandoc export failed: { $error }
 export-no-document = Open a note before exporting

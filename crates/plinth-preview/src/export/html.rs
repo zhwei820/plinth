@@ -326,7 +326,8 @@ fn unique_asset_name(path: &Path, used: &mut HashSet<String>) -> String {
     }
 }
 
-fn inline_data_uri(path: &Path) -> Option<String> {
+/// 读取图片 `path`，返回 `data:` 网址；不是支持的图片格式或无法读取时为 `None`。
+pub fn inline_data_uri(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",

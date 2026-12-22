@@ -29,14 +29,17 @@ pub struct RichStyle<'a> {
 
 /// 将 Markdown 渲染为 `(纯文本降级串, 带完整内联 style 属性的便携 HTML)`。
 pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, String) {
-    render_rich_html_with_line_breaks(markdown, style, false)
+    render_rich_html_with_line_breaks(markdown, style, false, &mut |_| None)
 }
 
 /// Variant of `render_rich_html` that optionally preserves single newlines as visible breaks.
+///
+/// `embed` 收到图片地址，返回代替它的 `data:` 网址；返回 `None` 时保留原地址。
 pub fn render_rich_html_with_line_breaks(
     markdown: &str,
     style: &RichStyle<'_>,
     preserve_line_breaks: bool,
+    embed: &mut dyn FnMut(&str) -> Option<String>,
 ) -> (String, String) {
     let fg = sanitize_css_color(style.fg, "#111111");
     let muted = sanitize_css_color(style.muted, "#666666");
@@ -137,10 +140,11 @@ pub fn render_rich_html_with_line_breaks(
                 Tag::Image {
                     dest_url, title, ..
                 } => {
-                    let src = if sanitize_link_url(&dest_url) {
-                        dest_url.as_ref()
-                    } else {
-                        ""
+                    let embedded = embed(&dest_url);
+                    let src = match &embedded {
+                        Some(data) => data.as_str(),
+                        None if sanitize_link_url(&dest_url) => dest_url.as_ref(),
+                        None => "",
                     };
                     let _ = write!(
                         html,

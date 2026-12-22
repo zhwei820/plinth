@@ -451,6 +451,7 @@ export-preset-compact = 紧凑阅读
 export-done = 已导出「{ $name }」
 export-failed = 导出失败：{ $error }
 export-copied-rich = 已复制便携富文本
+export-copied-rich-skipped = 已复制便携富文本，{ $count } 张本地图片无法嵌入（文件缺失、格式不支持或总大小超过 50 MB）
 export-pandoc-missing = 未找到 Pandoc 可执行文件「{ $path }」。请安装 Pandoc 或在「设置 → 导入与导出」中指定路径。
 export-pandoc-failed = Pandoc 导出失败：{ $error }
 export-no-document = 请先打开要导出的笔记

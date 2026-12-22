@@ -15,6 +15,7 @@ use plinth_config::{FrontMatterExport, PdfPageSize};
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_editor::DocumentId;
 use plinth_i18n::t;
+use plinth_preview::export::html::inline_data_uri;
 #[cfg(not(target_arch = "wasm32"))]
 use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_export};
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +23,7 @@ use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bun
 use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_line_breaks};
 use plinth_theme::Rgba;
 
+use crate::app::preview::markdown::local_target;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::workspace::files::Pick;
 use crate::app::{App, NoticeKind};
@@ -82,6 +84,9 @@ pub(crate) struct EffectiveExportOptions {
     pub(crate) markdown_front_matter: FrontMatterExport,
     pub(crate) markdown_wikilinks_to_relative: bool,
 }
+
+/// 复制为富文本时嵌入的本地图片的总大小上限（字节）：剪贴板内容整个留在内存中。
+const RICH_IMAGES_MAX: u64 = 50 * 1024 * 1024;
 
 impl App {
     /// 返回当前启用的导出预设。
@@ -358,14 +363,35 @@ impl App {
             body_font: &body_font,
             code_font: &code_font,
         };
+        let doc_path = self.editor.active().and_then(|doc| doc.path.clone());
+        let (mut budget, mut skipped) = (RICH_IMAGES_MAX, 0);
+        let mut embed = |url: &str| {
+            let path = local_target(doc_path.as_deref(), url)?;
+            let data = plinth_backend::fs::metadata(&path)
+                .ok()
+                .filter(|meta| meta.is_file() && meta.len <= budget)
+                .and_then(|meta| Some((meta.len, inline_data_uri(&path)?)));
+            let Some((len, data)) = data else {
+                skipped += 1;
+                return None;
+            };
+            budget -= len;
+            Some(data)
+        };
         let (plain, html) = render_rich_html_with_line_breaks(
             &source,
             &style,
             self.markdown_preserve_line_breaks(),
+            &mut embed,
         );
         let copied = self.clipboard.set_formatted(html, plain.clone())
             || self.clipboard.set_text(plain, false);
-        if copied {
+        if copied && skipped > 0 {
+            self.notify(
+                NoticeKind::Warning,
+                t!("export-copied-rich-skipped", count = skipped),
+            );
+        } else if copied {
             self.flash_done(t!("export-copied-rich"));
         } else {
             self.flash(t!("editor-paste-clipboard-unavailable"));

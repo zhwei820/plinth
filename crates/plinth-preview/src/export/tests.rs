@@ -224,11 +224,13 @@ fn html_and_rich_html_respect_preserve_line_breaks() {
         body_font: "sans-serif",
         code_font: "monospace",
     };
-    let (plain_keep, html_keep) = render_rich_html_with_line_breaks(source, &style, true);
+    let (plain_keep, html_keep) =
+        render_rich_html_with_line_breaks(source, &style, true, &mut |_| None);
     assert!(plain_keep.contains("第一行说明\n第二行"), "{plain_keep:?}");
     assert!(html_keep.contains("第一行说明<br/>"), "{html_keep}");
 
-    let (plain_fold, html_fold) = render_rich_html_with_line_breaks(source, &style, false);
+    let (plain_fold, html_fold) =
+        render_rich_html_with_line_breaks(source, &style, false, &mut |_| None);
     assert!(plain_fold.contains("第一行说明 第二行"), "{plain_fold:?}");
     assert!(!html_fold.contains("<br"), "{html_fold}");
 }

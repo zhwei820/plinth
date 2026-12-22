@@ -179,6 +179,38 @@ fn copy_as_rich_text_populates_inline_html_clipboard() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn copy_as_rich_text_embeds_local_images() {
+    let dir = temp_dir("rich-copy-images");
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
+    std::fs::create_dir_all(dir.join("my assets")).unwrap();
+    std::fs::write(dir.join("my assets/a.png"), b"\x89PNG").unwrap();
+    let note = dir.join("notes/n.md");
+    let text = "文字 ![](<../my assets/a.png>) ![](https://example.com/b.png)\n";
+    std::fs::write(&note, text).unwrap();
+
+    let mut app = app_with(&note, false);
+    app.run_action(Action::MarkdownCopyRich);
+    let html = app.clipboard.copied_html.clone().unwrap();
+    assert!(html.contains("文字"));
+    assert!(
+        html.contains("src=\"data:image/png;base64,iVBORw==\""),
+        "{html}"
+    );
+    assert!(html.contains("src=\"https://example.com/b.png\""), "{html}");
+    assert_eq!(app.notice.text, None);
+
+    // 读不到的图片保留原地址，并提示。
+    std::fs::remove_file(dir.join("my assets/a.png")).unwrap();
+    app.run_action(Action::MarkdownCopyRich);
+    let html = app.clipboard.copied_html.clone().unwrap();
+    assert!(html.contains("../my assets/a.png"), "{html}");
+    let skipped = plinth_i18n::t!("export-copied-rich-skipped", count = 1);
+    assert_eq!(app.notice.text, Some(skipped));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(feature = "experimental-modules")]
 #[test]
 fn export_docx_reports_missing_pandoc_gracefully() {
