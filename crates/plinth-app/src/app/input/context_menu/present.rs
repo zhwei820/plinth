@@ -450,6 +450,9 @@ impl App {
                         .as_ref()
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
+                if is_markdown {
+                    menu.push(MenuEntry::Item(MenuCommand::CopyRich, true));
+                }
                 if is_markdown && self.agent_enabled() {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
@@ -492,6 +495,8 @@ impl App {
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
+                    // 没有选区时复制整篇。
+                    MenuEntry::Item(MenuCommand::CopyRich, true),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
                     MenuEntry::Separator,

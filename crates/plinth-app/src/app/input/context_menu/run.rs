@@ -125,6 +125,7 @@ impl App {
                 }
                 MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
                 MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
+                MenuCommand::CopyRich => self.copy_as_rich_text(),
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }
@@ -529,6 +530,7 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::CopyRich => self.copy_as_rich_text(),
             MenuCommand::PasteAsAi => self.paste_as_ai(),
             MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
             MenuCommand::MarkSelectionAsAi => {

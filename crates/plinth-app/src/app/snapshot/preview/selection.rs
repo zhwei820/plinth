@@ -749,3 +749,30 @@ fn double_and_triple_click_in_list_item_does_not_bleed_into_preceding_blank_row(
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn context_menus_copy_as_rich_text() {
+    use crate::app::input::context_menu::MenuCommand;
+    let dir = sample_folder("rich-copy-menu");
+    let note = dir.join("n.md");
+    std::fs::write(&note, "**正文**\n").unwrap();
+    let mut app = app_with(&note, false);
+    for mode in [PreviewMode::Source, PreviewMode::Preview] {
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        app.clipboard.copied_html = None;
+        let area = app.preview.markdown.area;
+        let point = if mode == PreviewMode::Preview {
+            (area.x + area.w / 2.0, area.y + area.h / 2.0)
+        } else {
+            let t = app.layout.text;
+            (t.x + 30.0, t.y + app.fonts.line_height / 2.0)
+        };
+        right_click(&mut app, point);
+        assert!(menu_commands(&app).contains(&(MenuCommand::CopyRich, true)));
+        app.run_menu_command(MenuCommand::CopyRich);
+        let html = app.clipboard.copied_html.as_deref().unwrap();
+        assert!(html.contains("<strong>正文</strong>"), "{html}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -346,6 +346,7 @@ pub enum MenuCommand {
     /// 可编辑的预览：粘贴为纯文本。
     PastePlain,
     CopyMarkdown,
+    CopyRich,
     EditProperty,
     PropertyExportYaml,
     PropertyImportYaml,
@@ -567,6 +568,7 @@ impl MenuCommand {
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::CopyMarkdown => t!("cmd-markdown-copy"),
+            MenuCommand::CopyRich => t!("cmd-markdown-copy-rich"),
             MenuCommand::PasteAsAi => t!("menu-paste-as-ai"),
             MenuCommand::PasteEditsFromAi => t!("menu-paste-edits-from-ai"),
             MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
@@ -647,6 +649,7 @@ impl MenuCommand {
             MenuCommand::CopyReference => Action::CopyReference,
             MenuCommand::Rename => Action::RenameFile,
             MenuCommand::CopyMarkdown => Action::MarkdownCopy,
+            MenuCommand::CopyRich => Action::MarkdownCopyRich,
             MenuCommand::Delete => Action::DeleteFile,
             MenuCommand::Close => Action::CloseTab,
             MenuCommand::CloseOthers => Action::CloseOtherTabs,
