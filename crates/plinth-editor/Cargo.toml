@@ -25,6 +25,7 @@ aes.workspace = true
 md-5.workspace = true
 base64ct.workspace = true
 chardetng.workspace = true
+pinyin.workspace = true
 png.workspace = true
 web-time.workspace = true
 

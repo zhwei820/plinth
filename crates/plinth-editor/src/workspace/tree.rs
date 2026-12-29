@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use ignore::WalkBuilder;
+use pinyin::{Pinyin, ToPinyin};
 use plinth_i18n::t;
 
 use super::excludes::Excludes;
@@ -1436,7 +1437,8 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
 }
 
 /// 按自然顺序比较两个名字：连续数字按数值比较，其余字符不区分大小写，因此 `file2` 排在
-/// `file10` 之前。
+/// `file10` 之前。汉字按拼音排列，同音的再按声调，排在字母之后；多音字只取最常用的读音
+/// （`重庆` 按 zhong 排）。
 ///
 /// 这是全序，只有两个名字完全相同时才返回 `Equal`：按上述规则相同时，先比较第一处数值相同、
 /// 位数不同的数字（位数少的在前，`file1` 排在 `file01` 之前），再按原样逐字节比较（`A.rs`
@@ -1460,7 +1462,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
                 }
             }
             (Some(x), Some(y)) => {
-                match x.to_lowercase().cmp(y.to_lowercase()) {
+                match cmp_char(x, y) {
                     Ordering::Equal => {}
                     other => return other,
                 }
@@ -1470,6 +1472,29 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             }
         }
     }
+}
+
+/// 比较两个字符：不区分大小写，汉字按拼音。
+///
+/// 有拼音的字符整体排在 U+3400（汉字区起点）处，不与其他字符交错，否则比较结果不满足传递性。
+fn cmp_char(x: char, y: char) -> Ordering {
+    let group = |c: char, pinyin: Option<Pinyin>| match pinyin {
+        Some(_) => 1,
+        None if c < '\u{3400}' => 0,
+        None => 2,
+    };
+    let (px, py) = (x.to_pinyin(), y.to_pinyin());
+
+    group(x, px)
+        .cmp(&group(y, py))
+        .then_with(|| match (px, py) {
+            (Some(px), Some(py)) => px
+                .plain()
+                .cmp(py.plain())
+                .then_with(|| px.with_tone_num_end().cmp(py.with_tone_num_end())),
+            _ => Ordering::Equal,
+        })
+        .then_with(|| x.to_lowercase().cmp(y.to_lowercase()))
 }
 
 /// 读取 `chars` 开头的连续数字并前移迭代器，返回其数值（超过 `u128` 的范围时饱和）和位数。

@@ -71,6 +71,8 @@ aes = "0.8"
 md-5 = "0.10"
 base64ct = { version = "1", features = ["alloc"] }
 chardetng = "0.1"
+# 文件树按拼音排列汉字。
+pinyin = { version = "0.11", default-features = false, features = ["plain", "with_tone_num_end"] }
 # 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
 # （BMP、ICO 自己解，SVG 用 swash 里的 zeno 画）。
 # macOS 上要缩小的 JPEG 例外，交给系统的 ImageIO 按目标大小解码

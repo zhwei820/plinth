@@ -223,6 +223,34 @@ fn natural_order() {
 }
 
 #[test]
+fn natural_order_sorts_hanzi_by_pinyin() {
+    let sorted = |mut names: Vec<&'static str>| {
+        names.sort_by(|a, b| natural_cmp(a, b));
+        names
+    };
+
+    assert_eq!(
+        sorted(vec![
+            "张三", "工作", "zoo", "阿里", "笔记10", "笔记2", "2026", "北京"
+        ]),
+        vec![
+            "2026", "zoo", "阿里", "北京", "笔记2", "笔记10", "工作", "张三"
+        ]
+    );
+    // 同音按声调；读音完全相同的不同汉字仍有确定的先后。
+    assert_eq!(
+        sorted(vec!["骂", "马", "麻", "妈"]),
+        vec!["妈", "麻", "马", "骂"]
+    );
+    assert_ne!(natural_cmp("他", "她"), Ordering::Equal);
+    // 没有拼音的字符不夹在汉字中间，不论其码点落在哪里。
+    assert_eq!(
+        sorted(vec!["한글", "张", "あ", "阿"]),
+        vec!["あ", "阿", "张", "한글"]
+    );
+}
+
+#[test]
 fn lazy_expand_cache_and_reveal() {
     let root = crate::test_util::scratch("ws");
     fs::create_dir_all(root.join("src/deep")).unwrap();
