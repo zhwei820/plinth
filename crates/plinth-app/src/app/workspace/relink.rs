@@ -19,7 +19,7 @@ pub(in crate::app) type Moved = (PathBuf, PathBuf);
 impl App {
     /// 移动了 `moved` 中的各项后改写图片路径：打开的笔记改在文档里（可以撤销），原本没有未保存
     /// 修改的随即保存；没有打开的在后台写回磁盘。
-    pub(super) fn relink_moved_images(&mut self, moved: Vec<Moved>) {
+    pub(in crate::app) fn relink_moved_images(&mut self, moved: Vec<Moved>) {
         let mut open = HashSet::new();
         let mut failures = Vec::new();
         let notes: Vec<(DocumentId, PathBuf, bool)> = (self.editor.documents.iter())

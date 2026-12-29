@@ -17,6 +17,7 @@ impl Action {
             Settings => "Settings",
             ReleaseNotes => "Release Notes",
             Zhihu => "Zhihu: Recommended, Link or Search",
+            GroupZhihuNotes => "Zhihu: Group Saved Answers by Question",
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewFile => "New File",

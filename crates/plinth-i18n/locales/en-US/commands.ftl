@@ -9,6 +9,7 @@ cmd-go-forward = Forward
 cmd-settings = Settings
 cmd-release-notes = Release Notes
 cmd-zhihu = Zhihu: Recommended, Link or Search
+cmd-group-zhihu-notes = Zhihu: Group Saved Answers by Question
 cmd-keyboard-shortcuts = Keyboard Shortcuts
 cmd-record-keys = Record Keys
 cmd-new-file = New Note

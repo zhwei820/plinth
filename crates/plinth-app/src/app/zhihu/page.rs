@@ -468,12 +468,62 @@ pub(crate) fn file_stem(item: &Item) -> String {
     }
 }
 
-/// 收藏时存放的子目录：专栏里的条目放到以专栏名命名的目录，其他页面为 `None`。
+/// 收藏时存放的子目录：专栏里的条目放到以专栏名命名的目录，其他页面为 `None`（回答另按问题分目录）。
 pub(crate) fn save_folder(page: &Page) -> Option<String> {
     match page {
         Page::Column { title, .. } => Some(safe_name(title)).filter(|n| !n.is_empty()),
         _ => None,
     }
+}
+
+/// 存放问题 `id` 的回答的目录名：问题标题，以及同名目录被别的问题占着时用的带编号的名字。
+pub(crate) fn question_folder_names(id: &str, title: &str) -> [String; 2] {
+    let name = safe_name(title);
+    if name.is_empty() {
+        let name = format!("{}-{id}", Kind::Question.name());
+        return [name.clone(), name];
+    }
+    // 目录名最长 255 字节，给编号留出位置。
+    let short: String = name.chars().take(70).collect();
+    [
+        name.trim_end().to_owned(),
+        format!("{} - {id}", short.trim_end()),
+    ]
+}
+
+/// 收藏的回答笔记中记下的来源。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SavedAnswer {
+    pub id: String,
+    pub question: String,
+    /// 问题标题；没有时为空。
+    pub title: String,
+}
+
+/// 从 [`note`] 写的 YAML 头读回来源；不是收藏的回答时为 `None`。
+pub(crate) fn saved_answer(text: &str) -> Option<SavedAnswer> {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return None;
+    }
+    let (mut source, mut title) = (None, String::new());
+    for line in lines.take_while(|line| *line != "---") {
+        if let Some(value) = line.strip_prefix("source:") {
+            source = Some(value.trim().trim_matches('"'));
+        } else if let Some(value) = line.strip_prefix("title:") {
+            let value = value.trim();
+            title = serde_json::from_str(value).unwrap_or_else(|_| value.to_owned());
+        }
+    }
+    let (question, id) = source?
+        .strip_prefix("https://www.zhihu.com/question/")?
+        .split_once("/answer/")?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(question) && digits(id)).then(|| SavedAnswer {
+        id: id.to_owned(),
+        question: question.to_owned(),
+        title,
+    })
 }
 
 /// 可作文件或目录名的 `raw`：去掉路径与控制字符、首尾的点，最多 80 个字符；可能为空。

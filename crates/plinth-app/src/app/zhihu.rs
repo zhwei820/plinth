@@ -21,7 +21,8 @@ mod tests;
 
 use api::{Kind, Page, Target};
 
-/// 收藏到工作区中的这个目录，图片放在其下的 `assets/<编号>/`。
+/// 收藏到工作区中的这个目录：回答放在以问题命名的子目录，专栏文章放在以专栏命名的子目录，
+/// 图片放在笔记旁的 `assets/<编号>/`。
 const FOLDER: &str = "知乎";
 
 type Fetched = (DocumentId, Target, Result<Page, String>);
@@ -1118,8 +1119,8 @@ impl App {
         }
     }
 
-    /// 在后台把 `item` 存为工作区 `知乎/`（有 `sub` 时为 `知乎/<sub>/`）中的 Markdown，
-    /// 图片下载到旁边的 `assets/`。
+    /// 在后台把 `item` 存为工作区 `知乎/` 中的 Markdown，图片下载到旁边的 `assets/`；有 `sub` 时
+    /// 存到 `知乎/<sub>/`，否则回答存到所属问题的目录（见 [`question_folder`]）。
     fn save_zhihu(&mut self, item: api::Item, sub: Option<String>) {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             self.notify(NoticeKind::Warning, t!("zhihu-save-no-workspace"));
@@ -1129,13 +1130,47 @@ impl App {
         let sender = self.zhihu.saved.0.clone();
         self.flash(t!("zhihu-saving"));
         self.spawn_blocking_then(UserEvent::Zhihu, move || {
-            let _ = sender.send(write_note(
-                &note_folder(&root, sub.as_deref()),
-                &item,
-                &saved,
-                &api::download,
-            ));
+            let base = note_folder(&root, sub.as_deref());
+            let folder = match (&sub, item.kind, item.question_id.as_deref()) {
+                (None, Kind::Answer, Some(question)) if !question.is_empty() => {
+                    question_folder(&base, question, &item.title)
+                }
+                _ => base,
+            };
+            let _ = sender.send(write_note(&folder, &item, &saved, &api::download));
         });
+    }
+
+    /// 把以前直接存在 `知乎/` 下的回答移到所属问题的目录，图片一起移动；子目录中的笔记不动。
+    pub(in crate::app) fn group_zhihu_notes(&mut self) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            self.notify(NoticeKind::Warning, t!("zhihu-save-no-workspace"));
+            return;
+        };
+        // 后台保存完成前移动，保存会在原位置重新写出文件。
+        self.wait_for_saves();
+        let grouped = group_notes(&root);
+        for (from, to) in &grouped.moved {
+            self.paths_moved(from, to);
+        }
+        for error in &grouped.failures {
+            self.notify(NoticeKind::Error, error.clone());
+        }
+        if grouped.notes > 0 {
+            let count = grouped.notes.to_string();
+            self.notify(NoticeKind::Done, t!("zhihu-grouped", count = count));
+        } else if grouped.failures.is_empty() {
+            self.notify(NoticeKind::Info, t!("zhihu-group-none"));
+        }
+        if !grouped.moved.is_empty() {
+            self.relink_moved_images(grouped.moved);
+            if let Some(ws) = self.editor.workspace.as_mut() {
+                ws.refresh();
+            }
+            self.auto_sync_git(root);
+        }
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 在后台把专栏 `column` 的全部文章收藏到工作区，位置同 [`App::save_zhihu`]。
@@ -1258,6 +1293,94 @@ fn today() -> String {
 fn note_folder(root: &Path, sub: Option<&str>) -> PathBuf {
     let folder = root.join(FOLDER);
     sub.map_or_else(|| folder.clone(), |sub| folder.join(sub))
+}
+
+/// `base` 中存放问题 `id` 的回答的目录，以问题标题命名；同名目录里是别的问题的回答时在后面加编号。
+fn question_folder(base: &Path, id: &str, title: &str) -> PathBuf {
+    let [plain, numbered] = page::question_folder_names(id, title);
+    let folder = base.join(plain);
+    let mut others = false;
+    for note in notes_in(&folder) {
+        match plinth_backend::fs::read_to_string(&note)
+            .ok()
+            .and_then(|text| page::saved_answer(&text))
+        {
+            Some(answer) if answer.question == id => return folder,
+            Some(_) => others = true,
+            None => {}
+        }
+    }
+    if others { base.join(numbered) } else { folder }
+}
+
+/// 目录 `folder` 中的 Markdown 文件（不含子目录），按名字排序；目录不存在时为空。
+fn notes_in(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = plinth_backend::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut notes: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "md") && plinth_backend::fs::is_file(path)
+        })
+        .collect();
+    notes.sort();
+    notes
+}
+
+/// [`group_notes`] 的结果。
+#[derive(Default)]
+struct Grouped {
+    /// 移动了的笔记和图片目录：原路径和新路径。
+    moved: Vec<(PathBuf, PathBuf)>,
+    /// 移动了几篇笔记。
+    notes: usize,
+    failures: Vec<String>,
+}
+
+/// 把工作区 `root` 的 `知乎/` 下（不含子目录）的回答连同图片目录移到所属问题的目录。
+///
+/// 目标位置已有同名文件的留在原处，记入失败说明。
+fn group_notes(root: &Path) -> Grouped {
+    let base = note_folder(root, None);
+    let mut grouped = Grouped::default();
+    for note in notes_in(&base) {
+        let Some(answer) = plinth_backend::fs::read_to_string(&note)
+            .ok()
+            .and_then(|text| page::saved_answer(&text))
+        else {
+            continue;
+        };
+        let folder = question_folder(&base, &answer.question, &answer.title);
+        let mut relocate = |from: &Path, dir: &Path| {
+            let result = plinth_backend::fs::create_dir_all(dir)
+                .and_then(|()| plinth_editor::move_at(root, from, dir));
+            match result {
+                Ok(to) => {
+                    grouped.moved.push((from.to_path_buf(), to));
+                    true
+                }
+                Err(e) => {
+                    grouped.failures.push(t!(
+                        "workspace-tree-move-failed",
+                        name = plinth_editor::display_name(from),
+                        error = e.to_string()
+                    ));
+                    false
+                }
+            }
+        };
+        if !relocate(&note, &folder) {
+            continue;
+        }
+        let images = base.join(format!("assets/{}-{}", Kind::Answer.name(), answer.id));
+        if plinth_backend::fs::is_dir(&images) {
+            relocate(&images, &folder.join("assets"));
+        }
+        grouped.notes += 1;
+    }
+    grouped
 }
 
 /// 知乎标签缓存的位置，和 Cookie 放在一起；测试中不读写用户目录。

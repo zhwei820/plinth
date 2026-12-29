@@ -22,6 +22,8 @@ pub enum Action {
     ReleaseNotes,
     /// 打开知乎：推荐、链接或搜索。
     Zhihu,
+    /// 把 `知乎/` 下收藏的回答按问题分到子目录。
+    GroupZhihuNotes,
     KeyboardShortcuts,
     RecordKeys,
 
@@ -365,6 +367,7 @@ impl Action {
             Settings => t!("cmd-settings"),
             ReleaseNotes => t!("cmd-release-notes"),
             Zhihu => t!("cmd-zhihu"),
+            GroupZhihuNotes => t!("cmd-group-zhihu-notes"),
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
@@ -636,6 +639,7 @@ impl Action {
             | Settings
             | ReleaseNotes
             | Zhihu
+            | GroupZhihuNotes
             | KeyboardShortcuts
             | RecordKeys
             | InstallShellCommand
@@ -1013,6 +1017,7 @@ impl Action {
                 | Action::ExportDocx
                 | Action::SyncWorkspace
                 | Action::Zhihu
+                | Action::GroupZhihuNotes
         )
     }
 
@@ -1117,6 +1122,7 @@ pub const ACTIONS: &[Action] = {
         ExportDocx,
         SyncWorkspace,
         Zhihu,
+        GroupZhihuNotes,
         CloseTab,
         CloseOtherTabs,
         CloseAllTabs,

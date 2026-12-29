@@ -939,3 +939,85 @@ fn finished_column_saves_clear_the_progress() {
     app.poll_zhihu();
     assert_eq!(app.zhihu.tabs[&id].view.saving, None);
 }
+
+#[test]
+fn answers_to_a_question_share_a_folder() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-question-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let offline = |_: &str| Err("offline".to_owned());
+    let folder = super::question_folder(&dir, "123", "Rust 好学吗？");
+    assert_eq!(folder, dir.join("Rust 好学吗？"));
+    super::write_note(&folder, &answer(), "2026-12-29", &offline).unwrap();
+    assert_eq!(super::question_folder(&dir, "123", "Rust 好学吗？"), folder);
+    // 标题相同的另一个问题。
+    assert_eq!(
+        super::question_folder(&dir, "9", "Rust 好学吗？"),
+        dir.join("Rust 好学吗？ - 9")
+    );
+    assert_eq!(
+        super::question_folder(&dir, "9", "??"),
+        dir.join("question-9")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn saved_answers_are_grouped_by_question() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-group-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = plinth_config::files::canonicalize(&dir).unwrap_or(dir);
+    let base = dir.join(super::FOLDER);
+    let png = |_: &str| Ok(b"\x89PNG\r\n\x1a\nrest".to_vec());
+    let save = |folder: &std::path::Path, item: &Item| {
+        super::write_note(folder, item, "2026-12-14", &png).unwrap()
+    };
+    let first = save(&base, &answer());
+    let mut item = answer();
+    item.id = "457".into();
+    item.author.as_mut().unwrap().name = "李四".into();
+    save(&base, &item);
+    // 文章和已在子目录中的回答不动。
+    item.kind = Kind::Article;
+    item.question_id = None;
+    item.title = "一篇文章".into();
+    let article = save(&base, &item);
+    let sorted = save(&base.join("手工整理"), &answer());
+    std::fs::write(base.join("随笔.md"), "随笔").unwrap();
+
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&first);
+    app.group_zhihu_notes();
+
+    let folder = base.join("Rust 好学吗？");
+    let moved = folder.join("Rust 好学吗？ - 张三.md");
+    let text = std::fs::read_to_string(&moved).unwrap();
+    assert!(text.contains("(assets/answer-456/1.png)"), "{text}");
+    assert!(folder.join("Rust 好学吗？ - 李四.md").is_file());
+    for id in ["456", "457"] {
+        assert!(folder.join(format!("assets/answer-{id}/1.png")).is_file());
+        assert!(!base.join(format!("assets/answer-{id}")).exists());
+    }
+    assert!(!first.exists());
+    assert!(article.is_file() && sorted.is_file() && base.join("随笔.md").is_file());
+    assert_eq!(app.editor.active().unwrap().path.as_deref(), Some(&*moved));
+
+    // 再收藏同一篇后整理：目标已有同名笔记，两份都保留。
+    save(&base, &answer());
+    let again = super::group_notes(&dir);
+    assert_eq!((again.notes, again.failures.len()), (0, 1));
+    assert!(first.is_file() && moved.is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tmp_real_copy() {
+    let dir = std::path::PathBuf::from(std::env::var("ZHIHU_COPY").unwrap());
+    let start = std::time::Instant::now();
+    let g = super::group_notes(&dir);
+    println!("notes {} moved {} failures {:?} in {:?}", g.notes, g.moved.len(), g.failures, start.elapsed());
+    println!("relink {:?}", crate::app::workspace::relink::relink_files(&g.moved, &Default::default()));
+    let again = super::group_notes(&dir);
+    println!("again {} {:?}", again.notes, again.failures);
+}

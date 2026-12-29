@@ -9,6 +9,7 @@ cmd-go-forward = 前进
 cmd-settings = 设置
 cmd-release-notes = 更新日志
 cmd-zhihu = 知乎：推荐、链接或搜索
+cmd-group-zhihu-notes = 知乎：把已收藏的回答按问题分文件夹
 cmd-keyboard-shortcuts = 快捷键
 cmd-record-keys = 录制按键
 cmd-new-file = 新建笔记
