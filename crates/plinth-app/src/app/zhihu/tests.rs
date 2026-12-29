@@ -1010,14 +1010,3 @@ fn saved_answers_are_grouped_by_question() {
     assert!(first.is_file() && moved.is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn tmp_real_copy() {
-    let dir = std::path::PathBuf::from(std::env::var("ZHIHU_COPY").unwrap());
-    let start = std::time::Instant::now();
-    let g = super::group_notes(&dir);
-    println!("notes {} moved {} failures {:?} in {:?}", g.notes, g.moved.len(), g.failures, start.elapsed());
-    println!("relink {:?}", crate::app::workspace::relink::relink_files(&g.moved, &Default::default()));
-    let again = super::group_notes(&dir);
-    println!("again {} {:?}", again.notes, again.failures);
-}
