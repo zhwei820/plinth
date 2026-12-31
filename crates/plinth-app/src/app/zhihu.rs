@@ -452,13 +452,17 @@ impl App {
             match saved {
                 Ok(path) => {
                     let shown = plinth_editor::display_path(&path, self.editor.root());
-                    self.flash(t!("zhihu-saved", path = shown));
                     if let Some(ws) = self.editor.workspace.as_mut() {
                         ws.refresh();
                     }
                     if let Some(root) = self.editor.root().filter(|r| path.starts_with(r)) {
                         self.auto_sync_git(root.to_path_buf());
+                        // 下载图片期间可能已去别处输入，此时切换标签会把按键送进新打开的笔记。
+                        if self.active_zhihu().is_some() && self.focus != Focus::Prompt {
+                            self.open_file_with(&path, false, true);
+                        }
                     }
+                    self.flash(t!("zhihu-saved", path = shown));
                 }
                 Err(error) => self.notify(NoticeKind::Error, error),
             }

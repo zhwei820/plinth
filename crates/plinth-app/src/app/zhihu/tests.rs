@@ -726,6 +726,57 @@ fn saving_into_a_git_workspace_commits_the_new_note() {
 }
 
 #[test]
+fn saved_notes_open_in_a_new_tab_unless_the_reader_moved_on() {
+    let dir = std::env::temp_dir().join(format!("plinth-zhihu-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = plinth_config::files::canonicalize(&dir).unwrap_or(dir);
+    let mut app = crate::app::snapshot::blank_app(false);
+    app.open_path(&dir);
+    let index = app
+        .editor
+        .open_reading("知乎", plinth_editor::Reading::Loading);
+    let page = app.editor.documents[index].id;
+    app.zhihu.tabs.insert(
+        page,
+        super::Tab {
+            target: Target::Recommend,
+            page: None,
+            at: None,
+            view: page::View::default(),
+            prefetch: None,
+        },
+    );
+    let offline = |_: &str| Err("offline".to_owned());
+    let save = |app: &mut crate::app::App, id: &str| {
+        let mut item = answer();
+        item.id = id.into();
+        item.title = format!("笔记 {id}");
+        let folder = dir.join(super::FOLDER);
+        let path = super::write_note(&folder, &item, "2026-12-31", &offline).unwrap();
+        app.zhihu.saved.0.send(Ok(path.clone())).unwrap();
+        app.poll_zhihu();
+        path
+    };
+    let active = |app: &crate::app::App| app.editor.active().and_then(|d| d.path.clone());
+
+    app.activate_tab(index);
+    app.focus = crate::app::Focus::Prompt;
+    save(&mut app, "1");
+    assert_eq!(app.editor.active().map(|d| d.id), Some(page));
+
+    app.focus = crate::app::Focus::Editor;
+    let opened = save(&mut app, "2");
+    assert_eq!(active(&app), Some(opened.clone()));
+    assert!(app.editor.document(page).is_some());
+
+    save(&mut app, "3");
+    assert_eq!(active(&app), Some(opened));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn video_cards_become_a_poster_and_a_play_link() {
     let html = r#"<p>前文</p><a class="video-box" href="https://link.zhihu.com/?target=https%3A//www.zhihu.com/video/2108290502189699262" target="_blank" data-video-id="" data-video-playable="true" data-name="按摩" data-poster="https://pica.zhimg.com/v2-f5.jpg?source=382ee89a" data-lens-id="2108290502189699262"><img class="thumbnail" src="https://pica.zhimg.com/v2-f5.jpg?source=382ee89a"/><span class="content"><span class="title">按摩<span class="z-ico-extern-gray"></span></span><span class="url"><span class="z-ico-video"></span>https://www.zhihu.com/video/2108290502189699262</span></span></a><p>后文</p>"#;
     let md = page::html_to_markdown(html);
